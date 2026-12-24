@@ -222,7 +222,7 @@ const say = m => { $('#q').value = ''; $('#q').placeholder = m; clearTimeout(say
 $('#cmd').onsubmit = e => {
   e.preventDefault(); const v = $('#q').value.trim().toUpperCase().replace(/[/\s.]/g, ''); $('#q').value = ''; if (!v) return;
   if (v === 'AIDE' || v === 'HELP') return say(Object.keys(PAGES).join(' ') + ' ou une devise'); const p = PAGES[v] ? v : AL[v]; if (p) return go(p);
-  if (CCY.includes(v)) { S.macC = v; return go('Macro') }
+  if (CCY.includes(v)) { S.macC = v; return go('MACRO') }
   say('Commande inconnue')
 };
 addEventListener('keydown', e => { if (!/INPUT|SELECT/.test(document.activeElement.tagName) && /^[a-z0-9]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) $('#q').focus() });
