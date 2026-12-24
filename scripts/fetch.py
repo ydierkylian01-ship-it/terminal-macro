@@ -325,7 +325,6 @@ def xlsx(b, want):
     names = [x.get('name') for x in ET.fromstring(z.read('xl/workbook.xml')).iter(N + 'sheet')]
     ids = [x.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id') for x in ET.fromstring(z.read('xl/workbook.xml')).iter(N + 'sheet')]
     rel = {x.get('Id'): x.get('Target') for x in ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))}
-    print('  onglets', names)
     i = next(i for i, n in enumerate(names) if re.search(want, n, re.I))
     out = []
     for r in ET.fromstring(z.read('xl/' + rel[ids[i]].lstrip('/').removeprefix('xl/'))).iter(N + 'row'):
@@ -344,15 +343,13 @@ def xlsx(b, want):
 def boe():
     """Courbe OIS officielle de la Banque d'Angleterre : taux à terme par mois, plus SONIA pour l'écart avec le Bank Rate."""
     z = zipfile.ZipFile(io.BytesIO(get('https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves/latest-yield-curve-data.zip', 90, 2)))
-    print('  fichiers BoE', z.namelist())
     name = next(n for n in z.namelist() if re.search(r'OIS.*\.xlsx$', n, re.I))
     t = xlsx(z.read(name), r'fwd.*short')
-    print('  feuille BoE', len(t), [list(r.items())[:4] for r in t[:7]])
-    head = next(r for r in t if len(r) > 20 and [v for v in r.values()][:3] == [1, 2, 3])
+    head = next(r for r in t if len(r) > 20 and [round(v, 3) for v in r.values()][:3] == [1, 2, 3])
     last = [r for r in t if r.get('A', 0) > 40000 and len(r) > 20][-1]
     s = TODAY - timedelta(days=45)
     son = [float(r['IUDSOIA']) for r in rows(get(f'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom={s:%d/%b/%Y}&Dateto=now&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N', 40, 2))]
-    return {'d': f"{date(1899, 12, 30) + timedelta(days=int(last['A']))}", 'f': [round(last[k], 4) for k, m in sorted(head.items(), key=lambda x: x[1]) if m <= 24 and k in last], 'sonia': son[-1]}
+    return {'d': f"{date(1899, 12, 30) + timedelta(days=int(last['A']))}", 'f': [round(last[k], 4) for k, m in sorted(head.items(), key=lambda x: x[1]) if m < 24.5 and k in last], 'sonia': son[-1]}
 
 
 def odds():
