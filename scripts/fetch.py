@@ -280,7 +280,7 @@ def ilive():
         old = json.loads(get(f'{SITE}/data/ilive.json', 30, 1))
     except Exception:
         old = {'ranges': [], 'news': []}
-    news, rng = {x[2]: x for x in old['news']}, {(x['c'], x['n'], x['u']): x for x in old['ranges']}
+    news, rng = {x[2]: x for x in old.get('news', [])}, {(x['c'], x['n'], x['u']): x for x in old.get('ranges', [])}
     for it in ET.fromstring(get('https://investinglive.com/feed/')).iter('item'):
         t, u = (it.findtext('title') or '').strip(), (it.findtext('link') or '').strip()
         at = f"{parsedate_to_datetime(it.findtext('pubDate')).astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
