@@ -8,7 +8,7 @@ button,input,select{font:inherit;color:inherit}button{background:none;border:0;c
 #cmd b{padding:10px 14px;font-size:14px;white-space:nowrap}#cmd button{padding:0 16px}#go{background:#0a7d38;font-weight:700}
 #clk{display:flex;flex-wrap:wrap;gap:3px 22px;padding:5px 12px}#net{margin-left:auto}
 #tape{overflow:hidden;white-space:nowrap;background:var(--p);padding:6px 0}#tape div{display:inline-block;animation:t 60s linear infinite}#tape span{margin-right:28px}@keyframes t{to{transform:translateX(-50%)}}
-#nav{display:flex;overflow-x:auto;background:#11161b;border-bottom:2px solid var(--r)}#nav button{padding:10px 14px;color:var(--dim);white-space:nowrap}#nav button.on{background:var(--r);color:#fff;font-weight:700}#nav i{color:var(--a);font-style:normal;margin-right:5px}#nav .on i{color:#fff}
+#nav{display:flex;overflow-x:auto;background:#11161b;border-bottom:2px solid var(--r)}#nav button{flex:none;padding:10px 14px;color:var(--dim);white-space:nowrap}#nav button.on{background:var(--r);color:#fff;font-weight:700}#nav i{color:var(--a);font-style:normal;margin-right:5px}#nav .on i{color:#fff}
 #pg{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px;padding:5px 0}
 .pn{background:var(--p);grid-column:span 12;overflow:hidden;display:flex;flex-direction:column}.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}
 .h{background:var(--r);display:flex;align-items:center;justify-content:space-between;gap:10px}.h b{background:var(--a);color:#000;padding:6px 12px}.h span{padding:0 10px;text-align:right}
