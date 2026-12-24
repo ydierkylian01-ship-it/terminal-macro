@@ -1,0 +1,11 @@
+[
+ {"at": "2026-11-27T11:28:14Z", "u": "https://investinglive.com/central-banks/how-have-interest-rate-expectations-changed-after-this-week-s-events-10/", "b": {
+  "CAD": {"p": 81, "d": "hike", "y": {"2026": 20, "2027": 110}}, "GBP": {"p": 95, "d": "hike", "y": {"2026": 24, "2027": 83}}, "NZD": {"p": 84, "d": "hike", "y": {"2026": 21, "2027": 79}}, "USD": {"p": 99, "d": "hike", "y": {"2026": 25, "2027": 70}},
+  "JPY": {"p": 74, "d": "hike", "y": {"2026": 18, "2027": 61}}, "EUR": {"p": 95, "d": "hike", "y": {"2026": 24, "2027": 58}}, "CHF": {"p": 65, "d": "hold", "y": {"2026": 9, "2027": 58}}, "AUD": {"p": 100, "d": "hold", "y": {"2026": 0, "2027": -54}}}},
+ {"at": "2026-12-11T12:46:43Z", "u": "https://investinglive.com/central-banks/how-have-interest-rate-expectations-changed-after-this-week-s-events-11/", "b": {
+  "USD": {"p": 72, "d": "hike", "y": {"2027": 53}}, "EUR": {"p": 99, "d": "hike", "y": {"2026": 25, "2027": 48}}, "JPY": {"p": 81, "d": "hike", "y": {"2026": 20, "2027": 54}}, "GBP": {"p": 79, "d": "hike", "y": {"2026": 20, "2027": 70}},
+  "CAD": {"p": 70, "d": "hold", "y": {"2027": 39}}, "CHF": {"p": 67, "d": "hike", "y": {"2027": 47}}, "NZD": {"p": 68, "d": "hold", "y": {"2027": 59}}, "AUD": {"p": 100, "d": "hold", "y": {"2027": -52}}}},
+ {"at": "2026-12-18T11:55:14Z", "u": "https://investinglive.com/central-banks/how-have-interest-rate-expectations-changed-after-this-week-s-events-12/", "b": {
+  "USD": {"p": 85, "d": "hike", "y": {"2027": 55}}, "EUR": {"p": 79, "d": "hold", "y": {"2027": 26}}, "JPY": {"p": 89, "d": "hold", "y": {"2027": 41}}, "GBP": {"p": 59, "d": "hike", "y": {"2027": 54}},
+  "CAD": {"p": 76, "d": "hold", "y": {"2027": 39}}, "CHF": {"p": 55, "d": "hold", "y": {"2027": 42}}, "NZD": {"p": 76, "d": "hold", "y": {"2027": 58}}, "AUD": {"p": 95, "d": "hold", "y": {"2027": -53}}}}
+]

@@ -297,9 +297,92 @@ def ilive():
     return {'source': 'investingLive (RSS)', 'news': sorted((x for x in news.values() if x[0] > lim), reverse=True)[:120], 'ranges': [x for x in rng.values() if x['at'] > lim2]}
 
 
+CB = {'Fed': 'USD', 'ECB': 'EUR', 'BoE': 'GBP', 'BoJ': 'JPY', 'SNB': 'CHF', 'BoC': 'CAD', 'RBA': 'AUD', 'RBNZ': 'NZD'}
+
+
+def parse_odds(text, year):
+    """Lit « Fed: 55 bps (85% probability of rate hike at the next meeting) » et « 2027: 70 bps ». Baisses en négatif."""
+    out, sec, cur = {}, 1, None
+    pat = (r'Rate (?P<sec>hikes|cuts) by year-end(?: \((?P<sy>20\d\d)\))?|\b(?P<cb>Fed|ECB|BoE|BoJ|SNB|BoC|RBA|RBNZ)\s*(?P<y>20\d\d)?\s*:\s*(?P<v>\d+) bps(?P<vc> of rate cuts)?\s*'
+           r'\((?P<p>\d+)% probability of (?:\d+ bps )?(?P<d>rate hike|rate cut|no change)|\b(?P<y2>20\d\d)\s*:\s*(?P<v2>\d+) bps(?: of rate (?P<k2>cuts|hikes))?')
+    for m in re.finditer(pat, re.sub(r'\s+', ' ', text)):
+        if m['sec']:
+            sec, year = 1 if m['sec'] == 'hikes' else -1, m['sy'] or year
+        elif m['cb']:
+            cur = CB[m['cb']]
+            if cur in out:
+                break
+            out[cur] = {'p': int(m['p']), 'd': {'rate hike': 'hike', 'rate cut': 'cut', 'no change': 'hold'}[m['d']], 'y': {m['y'] or str(year): int(m['v']) * (-1 if m['vc'] else sec)}}
+        elif cur:
+            out[cur]['y'].setdefault(m['y2'], int(m['v2']) * ({'cuts': -1, 'hikes': 1}.get(m['k2'], sec)))
+    return out
+
+
+def xlsx(b, want):
+    """Lecture minimale d'une feuille Excel : liste de lignes {colonne: valeur}."""
+    import xml.etree.ElementTree as ET
+    z, N = zipfile.ZipFile(io.BytesIO(b)), '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    names = [x.get('name') for x in ET.fromstring(z.read('xl/workbook.xml')).iter(N + 'sheet')]
+    ids = [x.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id') for x in ET.fromstring(z.read('xl/workbook.xml')).iter(N + 'sheet')]
+    rel = {x.get('Id'): x.get('Target') for x in ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))}
+    i = next(i for i, n in enumerate(names) if re.search(want, n, re.I))
+    out = []
+    for r in ET.fromstring(z.read('xl/' + rel[ids[i]].lstrip('/').removeprefix('xl/'))).iter(N + 'row'):
+        d = {}
+        for c in r.iter(N + 'c'):
+            v = c.find(N + 'v')
+            if v is not None and c.get('t') != 's':
+                try:
+                    d[re.match('[A-Z]+', c.get('r'))[0]] = float(v.text)
+                except ValueError:
+                    pass
+        out.append(d)
+    return out
+
+
+def boe():
+    """Courbe OIS officielle de la Banque d'Angleterre : taux à terme par mois, plus SONIA pour l'écart avec le Bank Rate."""
+    z = zipfile.ZipFile(io.BytesIO(get('https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves/latest-yield-curve-data.zip', 90, 2)))
+    name = next(n for n in z.namelist() if re.search(r'OIS.*\.xlsx$', n, re.I))
+    t = xlsx(z.read(name), r'fwd.*short')
+    head = next(r for r in t if len(r) > 20 and [v for v in r.values()][:3] == [1, 2, 3])
+    last = [r for r in t if r.get('A', 0) > 40000 and len(r) > 20][-1]
+    s = TODAY - timedelta(days=45)
+    son = [float(r['IUDSOIA']) for r in rows(get(f'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom={s:%d/%b/%Y}&Dateto=now&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N', 40, 2))]
+    return {'d': f"{date(1899, 12, 30) + timedelta(days=int(last['A']))}", 'f': [round(last[k], 4) for k, m in sorted(head.items(), key=lambda x: x[1]) if m <= 24 and k in last], 'sonia': son[-1]}
+
+
+def odds():
+    """Probabilités de taux : relevé hebdomadaire d'investingLive pour les 8 banques, courbe officielle pour la Banque d'Angleterre."""
+    import html
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    try:
+        old = json.loads(get(f'{SITE}/data/odds.json', 30, 1))
+    except Exception:
+        old = {}
+    wk = {x['u']: x for x in json.load(open('scripts/odds.json')) + old.get('weeks', [])}
+    for it in ET.fromstring(get('https://investinglive.com/feed/')).iter('item'):
+        t, u = (it.findtext('title') or ''), (it.findtext('link') or '').strip()
+        if re.search(r'rate expectations', t, re.I) and u.startswith('https://investinglive.com/'):
+            at = parsedate_to_datetime(it.findtext('pubDate')).astimezone(timezone.utc)
+            body = (it.findtext('{http://purl.org/rss/1.0/modules/content/}encoded') or '') + ' ' + (it.findtext('description') or '')
+            b = parse_odds(html.unescape(re.sub(r'<[^>]+>', ' ', body)), at.year)
+            print('  relevé des taux :', t, len(b), 'banques')
+            if len(b) >= 5:
+                wk[u] = {'at': f'{at:%Y-%m-%dT%H:%M:%SZ}', 'u': u, 'b': b}
+    gb = old.get('gbp')
+    try:
+        gb = boe()
+        print('  courbe OIS', gb)
+    except Exception as e:
+        print('  courbe Banque d\'Angleterre indisponible :', repr(e))
+    return {'source': "investingLive, Banque d'Angleterre", 'weeks': sorted(wk.values(), key=lambda x: x['at'])[-26:], 'gbp': gb}
+
+
 os.makedirs(OUT, exist_ok=True)
 status = {}
-for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive).items():
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive, odds=odds).items():
     p = f'{OUT}/{name}.json'
     try:
         d = fn() | {'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}

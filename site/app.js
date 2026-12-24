@@ -20,12 +20,12 @@ const ORDER = ['EUR', 'GBP', 'AUD', 'NZD', 'USD', 'CAD', 'CHF', 'JPY'], pairOf =
 const PAIRS = G8.flatMap((a, i) => G8.slice(i + 1).map(b => pairOf(a, b).join(''))).sort();
 
 const PAGES = {VUE: 'Accueil', BC: 'Banques centrales', MACRO: 'Macro', COT: 'COT', CAL: 'Calendrier', NEWS: 'News', SAISON: 'Saisonnalité'};
-const S = {page: 'VUE', per: '1J', cb: 'USD', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', ct: 'next', ei: true, ec: '', news: [], D: {}};
+const S = {page: 'VUE', per: '1J', cb: 'USD', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', ct: 'next', ei: true, ec: '', news: [], D: {}};
 
 /* ---------- données ---------- */
 const json = async u => { const r = await fetch(u); if (!r.ok) throw Error(r.status); return r.json() };
 async function loadAll() {
-  await Promise.all(['fx', 'season', 'rates', 'macro', 'cot', 'cal', 'us', 'vix', 'surp', 'ilive', 'status'].map(async n => { try { S.D[n] = await json(`data/${n}.json?v=${Math.floor(Date.now() / 3e5)}`) } catch (e) { S.D[n] ??= {err: 1} } }));
+  await Promise.all(['fx', 'season', 'rates', 'macro', 'cot', 'cal', 'us', 'vix', 'surp', 'ilive', 'odds', 'status'].map(async n => { try { S.D[n] = await json(`data/${n}.json?v=${Math.floor(Date.now() / 3e5)}`) } catch (e) { S.D[n] ??= {err: 1} } }));
   buildCal(); render(); foot();
 }
 const has = n => S.D[n] && !S.D[n].err;
@@ -149,7 +149,46 @@ function paint(id, pts, o) {
   const z = lastOf(pts)[1]; x.fillStyle = '#ff9a2e'; x.fillRect(X1, Y(z) - 9, R, 18); x.fillStyle = '#000'; x.fillText(f(z, dg), X1 + 8, Y(z));
   x.fillStyle = '#9c958b'; const n = o.all ? pts.length : Math.min(pts.length, Math.max(2, Math.floor(X1 / 110))); for (let i = 0; i < n; i++) { const j = o.all ? i : Math.round((pts.length - 1) * i / (n - 1)); x.textAlign = o.all ? 'center' : i === 0 ? 'left' : i === n - 1 ? 'right' : 'center'; x.fillText(o.lab ? o.lab(pts[j][0]) : per(pts[j][0]), X(j), h - 11) } x.textAlign = 'left';
 }
-addEventListener('resize', () => { clearTimeout(paint.t); paint.t = setTimeout(() => plots.forEach(p => paint(...p)), 120) });
+addEventListener('resize', () => { clearTimeout(paint.t); paint.t = setTimeout(() => { plots.forEach(p => paint(...p)); pathDraw() }, 120) });
+
+/* ---------- probabilités de taux ---------- */
+/* relevé hebdomadaire d'investingLive ; pour la livre, courbe OIS officielle de la Banque d'Angleterre, réunion par réunion */
+const COL = {USD: '#ff9a2e', EUR: '#5aa2ff', GBP: '#ff6b8b', JPY: '#f2e058', CHF: '#d9d3ca', CAD: '#b98cff', AUD: '#35d07f', NZD: '#3fd0d8'}, LAG = {EUR: 5, JPY: 4};
+const RP = {USD: 'fed', EUR: 'ecb', GBP: 'boe', JPY: 'boj', CAD: 'boc', AUD: 'rba'}, plusD = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+const rateAt = (c, d) => { let v = null; for (const [t, x] of S.D.rates.cb[c].hist) if (t <= d) v = x; return v };
+function odds(c, w = lastOf(S.D.odds.weeks)) {
+  const o = w.b[c]; if (!o) return null; const at = w.at.slice(0, 10), m = meets(c).find(d => d > at), r0 = rateAt(c, plusD(at, LAG[c] || 1)), y = Object.keys(o.y).sort().pop(), T = o.y[y], s = o.d === 'hike' ? 1 : o.d === 'cut' ? -1 : T < 0 ? -1 : 1, mv = o.d === 'hold' ? 100 - o.p : o.p;
+  return {c, at, m, r0, y, T, end: r0 + T / 100, s, mv, bp: s * mv / 4, old: m < today()};
+}
+function gbpPath() {
+  const g = S.D.odds.gbp; if (!g) return null; const r0 = rateAt('GBP', g.d), sp = g.sonia - r0, F = d => { const x = Math.max(0, (Date.parse(d) - Date.parse(g.d)) / 864e5 / 30.4375 - 1), i = Math.min(g.f.length - 1, Math.floor(x)), k = Math.min(g.f.length - 1, i + 1); return g.f[i] + (g.f[k] - g.f[i]) * Math.min(1, x - i) };
+  const M = meets('GBP').filter(d => d > g.d); let prev = 0; return M.map((d, i) => { const e = M[i + 1] || plusD(d, 42), n = Math.round((Date.parse(e) - Date.parse(d)) / 864e5); let a = 0; for (let k = 1; k <= n; k++) a += F(plusD(d, k)); const bp = (a / n - sp - r0) * 100, x = {d, r: r0 + bp / 100, bp, inc: bp - prev}; prev = bp; return x }).filter(x => x.d >= today());
+}
+const dir = (s, v) => v < .5 ? '<span class="dim">maintien</span>' : `<span class="${s > 0 ? 'up' : 'dn'}">${s > 0 ? 'hausse' : 'baisse'}</span>`;
+function oddsPage() {
+  if (!has('odds')) return pn('', 'Probabilités de taux', '', wait('odds')); const A = CCY.map(c => odds(c)).filter(Boolean), W = S.D.odds.weeks, w = lastOf(W), nx = [...A].filter(o => !o.old).sort((a, b) => a.m < b.m ? -1 : 1)[0], o = A.find(x => x.c === S.cb), pw = W[W.length - 2];
+  const L = [...A].sort({date: (a, b) => a.m < b.m ? -1 : 1, prob: (a, b) => b.mv - a.mv, fin: (a, b) => b.T - a.T}[S.os]), src = `<a href="${esc(w.u)}" target="_blank" rel="noopener">investingLive</a>`, yr = A[0].y;
+  let h = nx ? `<section class="oc"><div><span>Prochaine réunion</span><b>${BANK[nx.c]}</b><em>${jm(nx.m)}, dans ${inDays(nx.m)} j</em></div><div><span>Le marché attend</span><b>${nx.mv >= 50 ? (nx.s > 0 ? 'Hausse' : 'Baisse') : 'Maintien'}</b><em>${nx.mv >= 50 ? nx.mv : 100 - nx.mv} % de probabilité</em></div><div><span>Taux actuel</span><b>${rateTxt(nx.c, nx.r0)} %</b><em>attendu fin ${nx.y} : ${f(nx.end)} %</em></div></section>` : '';
+  h += pn('', 'Probabilités de taux', 'relevé du ' + jm(w.at.slice(0, 10)), tabs('os', [['date', 'Par date'], ['prob', 'Par probabilité'], ['fin', 'Fin ' + yr]], S.os) + `<div class="sc"><table><thead><tr><th>Banque<th>Réunion<th class="x">Taux %<th class="g">Proba d'un mouvement<th class="x">Pb<th class="x">Scénario<th>Fin ${yr}, pb<th class="x">Taux fin ${yr}<th class="x">Sur 1 relevé</thead>${L.map(o => { const p = pw && odds(o.c, pw), d = p ? (o.end - p.end) * 100 : null; return `<tr data-y="cb" data-v="${o.c}" class="${o.c === S.cb ? 'on' : ''}"><td><b class="am">${o.c}</b> ${BANK[o.c]}<td>${jm(o.m).slice(0, 5)}<td class="x">${rateTxt(o.c, o.r0)}${o.old ? '<td class="g dim">réunion passée<td class="x"><td class="x">' : `<td class="g"><div class="ob"><i style="width:${o.mv}%;background:var(--${o.s > 0 ? 'up' : 'dn'})"></i></div><span class="num">${o.mv} %</span> ${dir(o.s, o.mv)}<td class="x ${cl(o.bp)}">${sg(o.bp, 0)}<td class="x">${o.mv >= 50 ? `<b class="${o.s > 0 ? 'up' : 'dn'}">${o.s > 0 ? 'Hausse' : 'Baisse'}</b>` : 'Maintien'}`}<td class="${cl(o.T)}">${sg(o.T, 0)}<td class="x">${f(o.end)}<td class="x ${d === null || Math.abs(d) < .5 ? 'dim' : cl(d)}">${d === null ? '–' : Math.abs(d) < .5 ? '=' : sg(d, 0)}` }).join('')}</table></div><div class="pad dim">Ce que le marché des taux a déjà dans les prix, relevé une fois par semaine par ${src}. Mouvement de 25 pb. « Fin ${yr} » = total attendu d'ici décembre ${yr}. « Sur 1 relevé » = variation du taux attendu fin ${yr} depuis le relevé précédent.</div>`);
+  h += pn('c7', 'Trajectoire attendue', 'touche une banque', tabs('om', [['rel', 'Écart avec aujourd\'hui'], ['lvl', 'Niveau du taux']], S.om) + `<div id="pth"></div><div class="tb">${CCY.map(c => `<button data-k="cb" data-v="${c}" class="lg ${c === S.cb ? 'sel' : ''}"><i style="background:${COL[c]}"></i>${BANK[c]}</button>`).join('')}</div><div class="pad dim">Les points sont les valeurs connues : aujourd'hui, prochaine réunion, fin ${yr}. Entre deux points, le trait ne fait que les relier.${S.D.odds.gbp ? ' La BoE a un point par réunion.' : ''}</div>`);
+  if (o) { const g = o.c === 'GBP' && gbpPath(), up = o.s > 0 ? o.mv : 0, dn = o.s < 0 ? o.mv : 0, n = Math.abs(o.T) / 25;
+    h += pn('c5', BANK[o.c], `${rateTxt(o.c, o.r0)} %`, `<div class="sub" style="border:0;margin:0;padding-top:0">Réunion du ${jm(o.m)}</div>${o.old ? '<div class="pad dim">Réunion passée. Les probabilités de la suivante arrivent au prochain relevé.</div>' : [['Hausse', up, 'up'], ['Maintien', 100 - o.mv, 'a'], ['Baisse', dn, 'dn']].map(([t, v, k]) => `<div class="o3"><span>${t}</span><div class="ob"><i style="width:${v}%;background:var(--${k})"></i></div><span class="num">${v} %</span></div>`).join('')}`
+      + `<div class="sub">D'ici fin ${o.y}</div><div class="kv"><span>Taux attendu</span><span class="num">${f(o.end)} %</span></div><div class="kv"><span>Mouvements de 25 pb</span><span class="num ${cl(o.T)}">${f(n, 1)} ${o.T > 0 ? 'hausse' : 'baisse'}${n >= 2 ? 's' : ''}</span></div>`
+      + `<div class="sub">Taux attendu fin ${o.y}, au fil des relevés</div>${W.slice(-6).map(x => [x, odds(o.c, x)]).filter(([, y]) => y && y.y === o.y).reverse().map(([x, y]) => `<div class="kv"><span class="dim">${jm(x.at.slice(0, 10))}</span><span class="num">${f(y.end)} %</span></div>`).join('')}`
+      + (g ? `<div class="sub">Réunion par réunion, courbe officielle du ${jm(S.D.odds.gbp.d)}</div><table><thead><tr><th>Réunion<th>Taux attendu<th>Cumul, pb<th>Proba</thead>${g.map(x => `<tr><td>${jm(x.d).slice(0, 5)}<td>${f(x.r)}<td class="${cl(x.bp)}">${sg(x.bp, 0)}<td class="${Math.abs(x.inc) < .5 ? 'dim' : cl(x.inc)}">${Math.min(100, Math.round(Math.abs(x.inc) * 4))} %`).join('')}</table>` : '')
+      + (RP[o.c] ? `<div class="pad dim" style="margin-top:8px">Détail de chaque réunion : <a href="https://rateprobability.com/${RP[o.c]}" target="_blank" rel="noopener">rateprobability.com</a></div>` : '<div class="pad"></div>')) }
+  return h;
+}
+function pathDraw() {
+  const e = $('#pth'); if (!e || !has('odds')) return; const w = Math.max(280, e.clientWidth), H = 300, R = 58, rel = S.om === 'rel', t0 = Date.parse(today());
+  const D = CCY.map(c => { const o = odds(c); if (!o) return null; const g = c === 'GBP' && gbpPath(), P = [[t0, 0]]; if (g && g.length) g.forEach(x => P.push([Date.parse(x.d), x.bp])); else { if (!o.old) P.push([Date.parse(o.m), o.bp]); P.push([Date.parse(o.y + '-12-31'), o.T]) } return {c, P: P.map(([t, v]) => [t, rel ? v : o.r0 + v / 100])} }).filter(Boolean);
+  const V = D.flatMap(d => d.P.map(p => p[1])), t1 = Math.max(...D.flatMap(d => d.P.map(p => p[0]))), st = rel ? 25 : 1, lo = Math.floor(Math.min(...V) / st) * st, hi = Math.ceil(Math.max(...V) / st) * st, X = t => 44 + (w - R - 50) * (t - t0) / (t1 - t0), Y = v => 12 + (H - 44) * (hi - v) / (hi - lo);
+  let g = ''; for (let v = lo; v <= hi + 1e-9; v += st) g += `<path d="M44 ${Y(v)}H${w - R}" stroke="${Math.abs(v) < 1e-9 ? '#4b4640' : '#24221f'}"/><text x="36" y="${Y(v) + 4}" text-anchor="end">${rel ? sg(v, 0).replace(/^\+0$/, '0') : f(v, 0)}</text>`;
+  const m0 = new Date(t0); for (let i = 1; i < 24; i++) { const t = Date.UTC(m0.getFullYear(), m0.getMonth() + i, 1), m = new Date(t).getUTCMonth(); if (t < t1 && m % 3 === 0) g += `<text x="${X(t)}" y="${H - 8}" text-anchor="middle">${MO[m]}</text>` }
+  const E = D.map(d => ({d, y: Y(lastOf(d.P)[1])})).sort((a, b) => a.y - b.y); E.forEach((x, i) => { if (i) x.y = Math.max(x.y, E[i - 1].y + 15) }); for (let i = E.length - 1, m = H - 34; i >= 0; i--, m -= 15) E[i].y = Math.min(E[i].y, m);
+  const Z = [...D].sort((a, b) => (a.c === S.cb) - (b.c === S.cb));
+  e.innerHTML = `<svg viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" role="img" aria-label="Trajectoire de taux attendue par banque centrale">${g}${Z.map(d => { const s = d.c === S.cb; return `<g opacity="${s ? 1 : .55}"><path d="M${d.P.map(p => `${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join('L')}" fill="none" stroke="${COL[d.c]}" stroke-width="${s ? 3 : 1.6}"/>${d.P.slice(1).map(p => `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="${s ? 4 : 2.6}" fill="${COL[d.c]}"/>`).join('')}</g>` }).join('')}${E.map(({d, y}) => `<text x="${w - R + 14}" y="${y + 4}" style="fill:${COL[d.c]};font-weight:${d.c === S.cb ? 700 : 400}" data-y="cb" data-v="${d.c}">${d.c}</text>`).join('')}</svg>`;
+}
 
 /* ---------- pages ---------- */
 const P = {
@@ -160,11 +199,10 @@ const P = {
   },
   BC() {
     if (!has('rates')) return pn('', 'Banques centrales', '', wait('rates')); const r = S.D.rates.cb[S.cb], u = has('us') ? S.D.us : null, R = u && lastOf(u.rows), Q = u && u.rows[Math.max(0, u.rows.length - 22)];
-    return pn('c7', 'Taux directeurs', 'clique une banque', `<div class="sc">${cbTable(1)}</div><div class="pad dim">Taux réel = taux directeur moins inflation sur un an. Les dates de mouvement sont celles d\'entrée en vigueur, parfois quelques jours après l\'annonce.</div>`)
-      + pn('c5', BANK[S.cb], `${rateTxt(S.cb, r.rate)} %`, chart('g1') + `<div class="pad"><p class="am">Réunions 2027</p><p>${meets(S.cb).map(d => `<span class="${d < today() ? 'dim' : ''}">${jm(d).slice(0, 5)}</span>`).join(' · ')}</p></div>`)
+    return oddsPage() + pn('c7', 'Taux directeurs', 'clique une banque', `<div class="sc">${cbTable(1)}</div><div class="pad dim">Taux réel = taux directeur moins inflation sur un an. Les dates de mouvement sont celles d\'entrée en vigueur, parfois quelques jours après l\'annonce.</div>`)
+      + pn('c5', 'Historique ' + BANK[S.cb], `${rateTxt(S.cb, r.rate)} %`, chart('g1') + `<div class="pad"><p class="am">Réunions 2027</p><p>${meets(S.cb).map(d => `<span class="${d < today() ? 'dim' : ''}">${jm(d).slice(0, 5)}</span>`).join(' · ')}</p></div>`)
       + pn('c7', 'Taux américains', u ? 'Trésor, ' + jm(R[0]) : '', u ? `<table><thead><tr><th>Échéance<th>Rendement %<th>Sur 1 mois, pb</thead>${u.cols.map((n, i) => { const d = (R[i + 1] - Q[i + 1]) * 100; return `<tr><td>${n}<td>${f(R[i + 1])}<td class="${cl(d)}">${sg(d, 0)}` }).join('')}</table><div class="pad">Écart 10 ans − 2 ans : <b class="am">${sg((R[4] - R[2]) * 100, 0)} pb</b></div>` : wait('us'))
-      + pn('c5', '2 ans US', 'un an', chart('g2'))
-      + pn('', 'Probabilités de taux', '', '<div class="pad">Pas de source gratuite réutilisable ici pour l\'instant. À consulter directement : <a href="https://centralbank.watch/tools/economic-calendar/" target="_blank" rel="noopener">centralbank.watch</a> ou <a href="https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool.html" target="_blank" rel="noopener">CME FedWatch</a> pour la Fed.</div>');
+      + pn('c5', '2 ans US', 'un an', chart('g2'));
   },
   MACRO() {
     if (!has('macro')) return pn('', 'Macro', '', wait('macro')); const K = {cpi: ['Inflation', 1], une: ['Chômage', 1], gdpy: ['PIB sur 1 an', 1], gdpq: ['PIB trimestriel', 1], y10: ['Taux 10 ans', 2]}, cell = (c, k) => { const a = mac(c, k), z = lastOf(a), y = prevOf(a); if (!z) return '<td>–'; const d = y ? z[1] - y[1] : 0; return `<td><b>${f(z[1], K[k][1])}</b> <span class="${Math.abs(d) < .05 ? 'dim' : 'am'}">${Math.abs(d) < .05 ? '=' : d > 0 ? '▲' : '▼'}</span><br><span class="dim">${per(z[0])}</span>` };
@@ -195,7 +233,7 @@ function sessions() { const n = new Date(), H = n.getHours() + n.getMinutes() / 
 function widget(sel, name, cfg) { const b = $(sel); if (!b || b.firstChild) return; b.innerHTML = '<div class="tradingview-widget-container" style="height:100%"><div class="tradingview-widget-container__widget" style="height:100%"></div></div>'; const s = document.createElement('script'); s.src = `https://s3.tradingview.com/external-embedding/embed-widget-${name}.js`; s.async = true; s.textContent = JSON.stringify(cfg); s.onerror = () => { b.innerHTML = '<div class="pad dim">TradingView ne se charge pas. Vérifie ton bloqueur de publicités.</div>' }; b.firstChild.append(s) }
 const AFTER = {
   VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent() },
-  BC() { if (!has('rates')) return; const r = S.D.rates.cb[S.cb]; draw('g1', [...r.hist, [today(), r.rate]], {time: 1, step: 1, d: 2, lab: t => t.slice(0, 4)}); if (has('us')) draw('g2', S.D.us.rows.filter(x => x[2]).map(x => [x[0], x[2]]), {d: 2}) },
+  BC() { if (!has('rates')) return; pathDraw(); const r = S.D.rates.cb[S.cb]; draw('g1', [...r.hist, [today(), r.rate]], {time: 1, step: 1, d: 2, lab: t => t.slice(0, 4)}); if (has('us')) draw('g2', S.D.us.rows.filter(x => x[2]).map(x => [x[0], x[2]]), {d: 2}) },
   MACRO() { if (has('macro')) { const a = mac(S.macC, S.mac) || []; if (a.length > 1) draw('g1', a, {bars: S.mac.startsWith('gdp'), zero: S.mac.startsWith('gdp'), d: S.mac === 'y10' ? 2 : 1}) } },
   COT() { if (has('cot')) draw('g1', S.D.cot.data[S.cot].map(x => [x[0], x[1] - x[2]]), {bars: 1, zero: 1, d: 0, time: 1}) },
   SAISON() { if (has('season')) draw('g1', S.seaM, {bars: 1, zero: 1, d: 1, all: 1, lab: i => innerWidth < 600 ? MO[i][0].toUpperCase() : MO[i]}) }
