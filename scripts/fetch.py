@@ -179,13 +179,17 @@ SYN = [(r'unemployment claims', 'initial jobless claims'), (r'non-?farm employme
 DROP = set('final prelim preliminary flash revised advance second estimate index s&p global change the of eia au jibun bank hcob german french us s.a n.s.a'.split())
 
 
+def nrm(t):
+    return re.sub(r'\b([mqy])o\1\b', r'\1/\1', t.lower())
+
+
 def sfx(t):
-    m = re.search(r'([mqy])/\1', t.lower())
+    m = re.search(r'([mqy])/\1', nrm(t))
     return m.group(0) if m else ''
 
 
 def toks(t):
-    t = re.sub(r'[(),]', ' ', t.lower())
+    t = re.sub(r'[(),]', ' ', nrm(t))
     for a, b in SYN:
         t = re.sub(a, b, t)
     return {x for x in re.sub(r'[mqy]/[mqy]', '', t).split() if x not in DROP}
@@ -224,14 +228,21 @@ def surp():
                 best, bs = e, x
         if best:
             v = float(m[1]) * {'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}.get(m[2], 1) / mul.get(best.get('multiplier'), 1)
+            q = re.match(r'(-?[\d.]+)([%KMBT]?)$', f.get('previous', '').replace(',', ''))
+            if q and best.get('previous'):                       # conventions de signe opposées entre les deux sources
+                w = float(q[1]) * {'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}.get(q[2], 1) / mul.get(best.get('multiplier'), 1)
+                if abs(w + best['previous']) < abs(best['previous']) * .06:
+                    v = -v
             arch.setdefault(best['eventId'], {}).setdefault('c', {})[best['time'][:10]] = round(abs(best['actual'] - v), 6)
-    out = {}
+    def med(v):
+        v, n = sorted(v), len(v)
+        return [round((v[n // 2] + v[(n - 1) // 2]) / 2 or sum(v) / n, 6), n] if n else [0, 0]
+    out, lim = {}, f'{TODAY - timedelta(days=8)}'
     for k, a in arch.items():
         c, m = a.get('c', {}), a.get('m', {})
-        v = sorted((c if len(c) >= 6 else m | c).values())
-        if len(v) >= 3:
-            n = len(v)
-            out[k] = [round((v[n // 2] + v[(n - 1) // 2]) / 2 or sum(v) / n, 6), n]
+        x = c if len(c) >= 6 else m | c
+        if len(x) >= 3:                                          # sans la semaine en cours, puis avec
+            out[k] = med([v for t, v in x.items() if t < lim]) + med(list(x.values()))
     os.makedirs('sauvegarde', exist_ok=True)
     json.dump(arch, open(path, 'w'), separators=(',', ':'), sort_keys=True)
     return {'source': 'calcul à partir de biquote et Forex Factory', 'data': out}
