@@ -9,6 +9,7 @@ Terminal macro forex : news en direct, calendrier, sentiment, banques centrales,
 - `sauvegarde/ff_history.json` : 36 derniers écarts publié/consensus par statistique (archives Forex Factory, extraites par `scripts/history.py`)
 - `sauvegarde/surprises.json` : les écarts ajoutés depuis
 - `scripts/decisions.json` : décisions de taux annoncées mais pas encore présentes dans les séries officielles
+- `scripts/odds.json` : premiers relevés de probabilités de taux (investingLive), complétés ensuite par le flux RSS
 - `.github/workflows/site.yml` : mise à jour toutes les 30 minutes en semaine, toutes les 4 heures le week-end
 
 Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, Fed (FRED), Banque du Canada, Banque d'Angleterre, Forex Factory, biquote, investingLive, Bluesky, TradingView, CNN.
