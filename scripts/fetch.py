@@ -201,22 +201,24 @@ def simil(a, b):
     return 0 if (x and y and x != y) or not A or not B else 2 * len(A & B) / (len(A) + len(B)) - (.05 if x != y else 0)
 
 
+def val(t):
+    m = re.match(r'<?(-?[\d.]+)([%KMBT]?)$', (t or '').replace(',', '').strip())
+    return float(m[1]) * {'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}.get(m[2], 1) if m else None
+
+
 def surp():
-    """Surprise habituelle par statistique : médiane de |publié - attendu|. L'archive s'allonge à chaque passage."""
+    """Écart |publié - consensus| qui contient 8 publications sur 10.
+    Base : 36 derniers écarts des archives Forex Factory, complétés chaque semaine par les nouvelles publications."""
+    hist = json.load(open('sauvegarde/ff_history.json'))
     path = 'sauvegarde/surprises.json'
     arch = json.load(open(path)) if os.path.exists(path) else {}
-    ev = []
-    for k in range(-91, 1, 7):
-        a, b = TODAY + timedelta(days=k), TODAY + timedelta(days=k + 7)
-        ev += json.loads(get(f'https://biquote.io/api/calendar?from={a}T00:00:00Z&to={b}T00:00:00Z&countries=US,EU,DE,FR,GB,JP,CH,CA,AU,NZ&type=indicator&limit=500'))
-    done = [e for e in ev if e.get('actual') is not None and e.get('forecast') is not None
-            and not (re.search(r'(cpi|hicp|pce price|ppi).*m/m', e['name'], re.I) and max(abs(e['actual']), abs(e['forecast'])) > 2.5)]   # valeurs aberrantes de la source
-    for e in done:
-        arch.setdefault(e['eventId'], {}).setdefault('m', {})[e['time'][:10]] = round(abs(e['actual'] - e['forecast']), 6)
+    arch = {k: v for k, v in arch.items() if '|' in k}
+    a, b = TODAY - timedelta(days=8), TODAY + timedelta(days=1)
+    ev = json.loads(get(f'https://biquote.io/api/calendar?from={a}T00:00:00Z&to={b}T00:00:00Z&countries=US,EU,DE,FR,GB,JP,CH,CA,AU,NZ&type=indicator&limit=500'))
     mul = {'thousands': 1e3, 'millions': 1e6, 'billions': 1e9, 'trillions': 1e12}
-    for f in json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json')):   # consensus de la semaine
-        m = re.match(r'(-?[\d.]+)([%KMBT]?)$', f.get('forecast', '').replace(',', ''))
-        if not m:
+    for f in json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json')):
+        v, pr = val(f.get('forecast')), val(f.get('previous'))
+        if v is None:
             continue
         t, z = datetime.fromisoformat(f['date']), {'German': 'DE', 'French': 'FR'}.get(f['title'].split()[0], '')
         best, bs = None, .6
@@ -228,33 +230,76 @@ def surp():
             if h < 40 and x > bs:
                 best, bs = e, x
         if best:
-            v = float(m[1]) * {'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}.get(m[2], 1) / mul.get(best.get('multiplier'), 1)
-            q = re.match(r'(-?[\d.]+)([%KMBT]?)$', f.get('previous', '').replace(',', ''))
-            if q and best.get('previous'):                       # conventions de signe opposées entre les deux sources
-                w = float(q[1]) * {'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}.get(q[2], 1) / mul.get(best.get('multiplier'), 1)
-                if abs(w + best['previous']) < abs(best['previous']) * .06:
-                    v = -v
-            arch.setdefault(best['eventId'], {}).setdefault('c', {})[best['time'][:10]] = round(abs(best['actual'] - v), 6)
-    def med(v):
-        v, n = sorted(v), len(v)
-        return [round((v[n // 2] + v[(n - 1) // 2]) / 2 or sum(v) / n, 6), n] if n else [0, 0]
-    for e in ev:                                                  # purge des valeurs aberrantes déjà archivées
-        if e.get('actual') is not None and e not in done:
-            arch.get(e['eventId'], {}).get('m', {}).pop(e['time'][:10], None)
-    out, lim = {}, f'{TODAY - timedelta(days=8)}'
-    for k, a in arch.items():
-        c, m = a.get('c', {}), a.get('m', {})
-        x = c if len(c) >= 6 else m | c
-        if len(x) >= 3:                                          # sans la semaine en cours, puis avec
-            out[k] = med([v for t, v in x.items() if t < lim]) + med(list(x.values()))
-    os.makedirs('sauvegarde', exist_ok=True)
+            k = mul.get(best.get('multiplier'), 1)
+            if pr is not None and best.get('previous') and abs(pr + best['previous'] * k) < abs(best['previous'] * k) * .06:
+                v = -v                                           # conventions de signe opposées entre les deux sources
+            arch.setdefault(f"{f['country']}|{f['title']}", {})[f['date'][:10]] = float(f"{abs(best['actual'] * k - v):.6g}")
+    out = {}
+    for k in sorted(set(hist) | set(arch)):
+        v = sorted((hist.get(k, []) + [x for _, x in sorted(arch.get(k, {}).items())])[-36:])
+        if len(v) >= 12:
+            out[k] = [v[-(-len(v) * 8 // 10) - 1], len(v)]
     json.dump(arch, open(path, 'w'), separators=(',', ':'), sort_keys=True)
-    return {'source': 'calcul à partir de biquote et Forex Factory', 'data': out}
+    return {'source': 'archives Forex Factory, biquote', 'data': out}
+
+
+HEAD = [(r'core cpi|cpi exclud\w+ food and energy', 'Core CPI'), (r'core pce', 'Core PCE Price Index'), (r'core ppi', 'Core PPI'), (r'\bcpi\b', 'CPI'), (r'\bpce\b', 'PCE Price Index'), (r'\bppi\b', 'PPI'),
+        (r'non-?farm payrolls|headline nfp', 'Non-Farm Employment Change'), (r'unemployment rate', 'Unemployment Rate'), (r'average hourly earnings', 'Average Hourly Earnings'), (r'core retail sales|retail sales ex', 'Core Retail Sales'), (r'retail sales', 'Retail Sales'), (r'employment change', 'Employment Change'), (r'\bgdp\b', 'GDP')]
+LAND = [(r'\b(US|U\.S\.)\b', 'USD'), (r'\bUK\b', 'GBP'), (r'canad', 'CAD'), (r'austral', 'AUD'), (r'euro ?zone|euro area', 'EUR'), (r'japan|tokyo', 'JPY'), (r'swiss|switzerland', 'CHF'), (r'new zealand', 'NZD')]
+NB = r'([+-]?\d+(?:\.\d+)?)\s*([%K]?)'
+
+
+def parse_ranges(title, text):
+    """Lit « 4.2% (60%) » (distribution) et « 50K-210K range of estimates » (fourchette)."""
+    ccy = next((c for r, c in LAND if re.search(r, title, 0 if 'US' in r or 'UK' in r else re.I)), None)
+    out, cur = {}, None
+    for ln in (re.sub(r'^[\s\u00a0•*]*(?:[-–] )?', '', x).rstrip(' \t\u00a0:') for x in text.split('\n')):
+        d = re.match(NB + r'\s*\((\d+(?:\.\d+)?)%\)', ln)
+        g = re.match(NB + r'\s*(?:-|–|to)\s*' + NB + r'(?:\s|$)', ln)
+        if d and cur:
+            out.setdefault(cur, []).append([float(d[1]) * (1e3 if d[2] == 'K' else 1), float(d[3])])
+        elif g and cur and not re.search('cluster', ln, re.I):
+            k = 1e3 if 'K' in (g[2], g[4]) else 1
+            out.setdefault(cur, [])[:0] = [[float(g[1]) * k, 0], [float(g[3]) * k, 0]]
+        elif len(ln) < 110:
+            h = next((n for r, n in HEAD if re.search(r, ln, re.I)), None)
+            q = re.search(r'\b([mqy])/([mqy])\b', ln, re.I)
+            if h and not re.search(r'[.?!]$|\bis\b|\bwill\b', ln):
+                cur = h + (' ' + q[0].lower() if q else '')
+            elif ln:
+                cur = None
+    return ccy, {k: {'lo': min(x[0] for x in v), 'hi': max(x[0] for x in v), 'd': [x for x in sorted(v, reverse=True) if x[1]]} for k, v in out.items() if len(v) > 1}
+
+
+def ilive():
+    """Flux RSS public d'investingLive : titres, et fourchettes d'analystes publiées avant les grosses statistiques."""
+    import html
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    try:
+        old = json.loads(get(f'{SITE}/data/ilive.json', 30, 1))
+    except Exception:
+        old = {'ranges': [], 'news': []}
+    news, rng = {x[2]: x for x in old['news']}, {(x['c'], x['n'], x['u']): x for x in old['ranges']}
+    for it in ET.fromstring(get('https://investinglive.com/feed/')).iter('item'):
+        t, u = (it.findtext('title') or '').strip(), (it.findtext('link') or '').strip()
+        at = f"{parsedate_to_datetime(it.findtext('pubDate')).astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        if not u.startswith('https://investinglive.com/'):
+            continue
+        news[u] = [at, t, u]
+        if re.search(r'distribution of .*forecasts|ranges? (of|for) .*estimates|estimates.*range', t, re.I):
+            body = (it.findtext('{http://purl.org/rss/1.0/modules/content/}encoded') or '') + (it.findtext('description') or '')
+            c, r = parse_ranges(t, html.unescape(re.sub(r'<[^>]+>', '\n', body)))
+            for n, x in r.items():
+                if c:
+                    rng[(c, n, u)] = {'c': c, 'n': n, 'at': at, 'u': u, **x}
+    lim, lim2 = f'{TODAY - timedelta(days=2)}', f'{TODAY - timedelta(days=12)}'
+    return {'source': 'investingLive (RSS)', 'news': sorted((x for x in news.values() if x[0] > lim), reverse=True)[:120], 'ranges': [x for x in rng.values() if x['at'] > lim2]}
 
 
 os.makedirs(OUT, exist_ok=True)
 status = {}
-for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp).items():
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive).items():
     p = f'{OUT}/{name}.json'
     try:
         d = fn() | {'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}
