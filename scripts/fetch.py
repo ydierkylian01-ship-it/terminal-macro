@@ -8,7 +8,7 @@ OUT = 'site/data'
 SITE = os.environ.get('SITE_URL', '')
 UA = {'User-Agent': 'terminal-macro/1.0 (+https://github.com/ydierkylian01-ship-it/terminal-macro)', 'Accept': '*/*'}
 CCY = {'USD': ('US', 'USA'), 'EUR': ('XM', 'EA20'), 'GBP': ('GB', 'GBR'), 'JPY': ('JP', 'JPN'), 'CHF': ('CH', 'CHE'),
-       'CAD': ('CA', 'CAN'), 'AUD': ('AU', 'AUS'), 'NZD': ('NZ', 'NZL'), 'SEK': ('SE', 'SWE'), 'NOK': ('NO', 'NOR')}
+       'CAD': ('CA', 'CAN'), 'AUD': ('AU', 'AUS'), 'NZD': ('NZ', 'NZL')}
 BIS = {v[0]: k for k, v in CCY.items()}
 OECD = {v[1]: k for k, v in CCY.items()} | {'EA': 'EUR', 'EA21': 'EUR'}
 TODAY = datetime.now(timezone.utc).date()
@@ -62,7 +62,7 @@ def rates():
         c = BIS.get(r['REF_AREA'])
         if c and r['FREQ'] == 'D' and r['TIME_PERIOD'] >= '2015-01-01' and r['OBS_VALUE'] not in ('', 'NaN'):
             h[c].append((r['TIME_PERIOD'], float(r['OBS_VALUE'])))
-    if len(h) < 10:
+    if len(h) < len(CCY):
         raise ValueError('BRI incomplète')
     extra = defaultdict(list)
 
@@ -129,7 +129,7 @@ def macro():
         if not x['une']:
             x['une'] = x['uneq']
         out[c] = {k: [[t, round(v, 2)] for t, v in sorted(x[k].items())][-24:] for k in ('cpi', 'une', 'gdpy', 'gdpq', 'y10', 'm3')}
-    if sum(1 for c in out if out[c]['cpi'] and out[c]['gdpy']) < 8:
+    if sum(1 for c in out if out[c]['cpi'] and out[c]['gdpy']) < 7:
         raise ValueError('données macro incomplètes')
     return {'source': 'OCDE, Eurostat, BRI', 'data': out}
 
@@ -168,9 +168,16 @@ def us():
     return {'source': 'Trésor américain', 'cols': ['3 mois', '2 ans', '5 ans', '10 ans', '30 ans'], 'rows': [[t, *v] for t, v in sorted(o.items())][-260:]}
 
 
+def vix():
+    v = []
+    for r in rows(get('https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv')):
+        v.append([f"{datetime.strptime(r['DATE'], '%m/%d/%Y'):%Y-%m-%d}", round(float(r['CLOSE']), 2)])
+    return {'source': 'Cboe', 'rows': v[-260:]}
+
+
 os.makedirs(OUT, exist_ok=True)
 status = {}
-for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us).items():
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix).items():
     p = f'{OUT}/{name}.json'
     try:
         d = fn() | {'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}
