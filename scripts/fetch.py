@@ -272,28 +272,29 @@ def parse_ranges(title, text):
 
 
 def ilive():
-    """Flux RSS public d'investingLive : fourchettes d'analystes publiées avant les grosses statistiques."""
+    """Flux RSS public d'investingLive : titres, et fourchettes d'analystes publiées avant les grosses statistiques."""
     import html
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
     try:
         old = json.loads(get(f'{SITE}/data/ilive.json', 30, 1))
     except Exception:
-        old = {'ranges': []}
-    rng = {(x['c'], x['n'], x['u']): x for x in old['ranges']}
+        old = {'ranges': [], 'news': []}
+    news, rng = {x[2]: x for x in old['news']}, {(x['c'], x['n'], x['u']): x for x in old['ranges']}
     for it in ET.fromstring(get('https://investinglive.com/feed/')).iter('item'):
         t, u = (it.findtext('title') or '').strip(), (it.findtext('link') or '').strip()
         at = f"{parsedate_to_datetime(it.findtext('pubDate')).astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
         if not u.startswith('https://investinglive.com/'):
             continue
+        news[u] = [at, t, u]
         if re.search(r'distribution of .*forecasts|ranges? (of|for) .*estimates|estimates.*range', t, re.I):
             body = (it.findtext('{http://purl.org/rss/1.0/modules/content/}encoded') or '') + (it.findtext('description') or '')
             c, r = parse_ranges(t, html.unescape(re.sub(r'<[^>]+>', '\n', body)))
             for n, x in r.items():
                 if c:
                     rng[(c, n, u)] = {'c': c, 'n': n, 'at': at, 'u': u, **x}
-    lim = f'{TODAY - timedelta(days=12)}'
-    return {'source': 'investingLive (RSS)', 'ranges': [x for x in rng.values() if x['at'] > lim]}
+    lim, lim2 = f'{TODAY - timedelta(days=2)}', f'{TODAY - timedelta(days=12)}'
+    return {'source': 'investingLive (RSS)', 'news': sorted((x for x in news.values() if x[0] > lim), reverse=True)[:120], 'ranges': [x for x in rng.values() if x['at'] > lim2]}
 
 
 os.makedirs(OUT, exist_ok=True)
