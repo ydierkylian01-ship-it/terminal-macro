@@ -209,7 +209,8 @@ def surp():
     for k in range(-91, 1, 7):
         a, b = TODAY + timedelta(days=k), TODAY + timedelta(days=k + 7)
         ev += json.loads(get(f'https://biquote.io/api/calendar?from={a}T00:00:00Z&to={b}T00:00:00Z&countries=US,EU,DE,FR,GB,JP,CH,CA,AU,NZ&type=indicator&limit=500'))
-    done = [e for e in ev if e.get('actual') is not None and e.get('forecast') is not None]
+    done = [e for e in ev if e.get('actual') is not None and e.get('forecast') is not None
+            and not (re.search(r'(cpi|hicp|pce price|ppi).*m/m', e['name'], re.I) and max(abs(e['actual']), abs(e['forecast'])) > 2.5)]   # valeurs aberrantes de la source
     for e in done:
         arch.setdefault(e['eventId'], {}).setdefault('m', {})[e['time'][:10]] = round(abs(e['actual'] - e['forecast']), 6)
     mul = {'thousands': 1e3, 'millions': 1e6, 'billions': 1e9, 'trillions': 1e12}
@@ -237,6 +238,9 @@ def surp():
     def med(v):
         v, n = sorted(v), len(v)
         return [round((v[n // 2] + v[(n - 1) // 2]) / 2 or sum(v) / n, 6), n] if n else [0, 0]
+    for e in ev:                                                  # purge des valeurs aberrantes déjà archivées
+        if e.get('actual') is not None and e not in done:
+            arch.get(e['eventId'], {}).get('m', {}).pop(e['time'][:10], None)
     out, lim = {}, f'{TODAY - timedelta(days=8)}'
     for k, a in arch.items():
         c, m = a.get('c', {}), a.get('m', {})
