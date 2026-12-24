@@ -1,6 +1,6 @@
 """Récupère les données publiques du terminal et écrit site/data/*.json.
 Chaque bloc est indépendant : si une source tombe, la dernière version en ligne est gardée."""
-import csv, io, json, os, sys, time, urllib.parse, urllib.request, zipfile
+import csv, io, json, os, re, sys, time, urllib.parse, urllib.request, zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
@@ -175,9 +175,71 @@ def vix():
     return {'source': 'Cboe', 'rows': v[-260:]}
 
 
+SYN = [(r'unemployment claims', 'initial jobless claims'), (r'non-?farm employment change', 'nonfarm payrolls'), (r'non-farm', 'nonfarm'), (r'crude oil inventories', 'crude oil stocks'), (r'uom', 'michigan'), (r'core retail sales', 'retail sales excl autos'), (r'claimant count change', 'claimant count')]
+DROP = set('final prelim preliminary flash revised advance second estimate index s&p global change the of eia au jibun bank hcob german french us s.a n.s.a'.split())
+
+
+def sfx(t):
+    m = re.search(r'([mqy])/\1', t.lower())
+    return m.group(0) if m else ''
+
+
+def toks(t):
+    t = re.sub(r'[(),]', ' ', t.lower())
+    for a, b in SYN:
+        t = re.sub(a, b, t)
+    return {x for x in re.sub(r'[mqy]/[mqy]', '', t).split() if x not in DROP}
+
+
+def simil(a, b):
+    x, y = sfx(a), sfx(b)
+    A, B = toks(a), toks(b)
+    return 0 if (x and y and x != y) or not A or not B else 2 * len(A & B) / (len(A) + len(B)) - (.05 if x != y else 0)
+
+
+def surp():
+    """Surprise habituelle par statistique : médiane de |publié - attendu|. L'archive s'allonge à chaque passage."""
+    path = 'sauvegarde/surprises.json'
+    arch = json.load(open(path)) if os.path.exists(path) else {}
+    ev = []
+    for k in range(-91, 1, 7):
+        a, b = TODAY + timedelta(days=k), TODAY + timedelta(days=k + 7)
+        ev += json.loads(get(f'https://biquote.io/api/calendar?from={a}T00:00:00Z&to={b}T00:00:00Z&countries=US,EU,DE,FR,GB,JP,CH,CA,AU,NZ&type=indicator&limit=500'))
+    done = [e for e in ev if e.get('actual') is not None and e.get('forecast') is not None]
+    for e in done:
+        arch.setdefault(e['eventId'], {}).setdefault('m', {})[e['time'][:10]] = round(abs(e['actual'] - e['forecast']), 6)
+    mul = {'thousands': 1e3, 'millions': 1e6, 'billions': 1e9, 'trillions': 1e12}
+    for f in json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json')):   # consensus de la semaine
+        m = re.match(r'(-?[\d.]+)([%KMBT]?)$', f.get('forecast', '').replace(',', ''))
+        if not m:
+            continue
+        t, z = datetime.fromisoformat(f['date']), {'German': 'DE', 'French': 'FR'}.get(f['title'].split()[0], '')
+        best, bs = None, .6
+        for e in ev:
+            if e.get('actual') is None or e['currency'] != f['country'] or (e['countryCode'] != z if z else e['countryCode'] in ('DE', 'FR')):
+                continue
+            h = abs((datetime.fromisoformat(e['time'].replace('Z', '+00:00')) - t).total_seconds()) / 3600
+            x = simil(f['title'], e['name']) - h * .003
+            if h < 40 and x > bs:
+                best, bs = e, x
+        if best:
+            v = float(m[1]) * {'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}.get(m[2], 1) / mul.get(best.get('multiplier'), 1)
+            arch.setdefault(best['eventId'], {}).setdefault('c', {})[best['time'][:10]] = round(abs(best['actual'] - v), 6)
+    out = {}
+    for k, a in arch.items():
+        c, m = a.get('c', {}), a.get('m', {})
+        v = sorted((c if len(c) >= 6 else m | c).values())
+        if len(v) >= 3:
+            n = len(v)
+            out[k] = [round((v[n // 2] + v[(n - 1) // 2]) / 2 or sum(v) / n, 6), n]
+    os.makedirs('sauvegarde', exist_ok=True)
+    json.dump(arch, open(path, 'w'), separators=(',', ':'), sort_keys=True)
+    return {'source': 'calcul à partir de biquote et Forex Factory', 'data': out}
+
+
 os.makedirs(OUT, exist_ok=True)
 status = {}
-for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix).items():
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp).items():
     p = f'{OUT}/{name}.json'
     try:
         d = fn() | {'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}

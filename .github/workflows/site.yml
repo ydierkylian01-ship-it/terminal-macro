@@ -15,16 +15,17 @@ jobs:
       SITE_URL: https://ydierkylian01-ship-it.github.io/terminal-macro
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 100}
       - run: python3 scripts/fetch.py
       - uses: actions/upload-artifact@v4
         with: {name: data, path: site/data, retention-days: 1}
-      # Une sauvegarde par semaine garde aussi la planification GitHub active
+      # L'archive des surprises est enregistrée une fois par jour, ce qui garde aussi la planification GitHub active
       - run: |
-          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt 604800 ]; then
-            mkdir -p sauvegarde && cp site/data/rates.json site/data/macro.json sauvegarde/
+          last=$(git log -1 --format=%ct --author="github-actions" 2>/dev/null || echo 0)
+          if [ $(( $(date +%s) - ${last:-0} )) -gt 72000 ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add sauvegarde && git commit -m "Sauvegarde hebdomadaire des données [skip ci]" && git push
+            git add sauvegarde && git commit -m "Archive des surprises [skip ci]" && git pull --rebase && git push || echo "archive non enregistrée"
           fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
