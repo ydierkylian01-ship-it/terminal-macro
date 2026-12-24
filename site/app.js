@@ -5,7 +5,6 @@ const sg = (v, d = 2) => Number.isFinite(v) ? (v > 0 ? '+' : '') + f(v, d) : '�
 const jm = t => { const [y, m, d] = t.slice(0, 10).split('-'); return `${d}/${m}/${y.slice(2)}` };
 const MO = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const per = t => t.includes('Q') ? `T${t.slice(-1)} ${t.slice(2, 4)}` : `${MO[+t.slice(5, 7) - 1]} ${t.slice(2, 4)}`;
-const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem('macro-' + k)); localStorage.setItem('macro-' + k, JSON.stringify(v)) } catch (e) { return null } };
 const lastOf = a => a?.length ? a[a.length - 1] : null, prevOf = a => a?.length > 1 ? a[a.length - 2] : null;
 
 /* ---------- référentiels ---------- */
@@ -17,14 +16,11 @@ const MEET = {USD: '0127 0317 0428 0609 0728 0915 1027 1208', EUR: '0204 0318 04
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` };
 const meets = c => MEET[c].split(' ').map(x => `2027-${x.slice(0, 2)}-${x.slice(2)}`), nextMeet = c => meets(c).find(d => d >= today());
 const inDays = d => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
-const MK = [['xyz:EUR', 'EUR/USD', 4, 'EURUSD'], ['xyz:GBP', 'GBP/USD', 4, 'GBPUSD'], ['xyz:JPY', 'USD/JPY', 2, 'USDJPY'], ['xyz:GOLD', 'Or', 1, 'GOLD'], ['xyz:SILVER', 'Argent', 2, 'SILVER'], ['xyz:COPPER', 'Cuivre', 3, 'COPPER'], ['xyz:CL', 'Pétrole WTI', 2, 'WTI'], ['xyz:BRENTOIL', 'Brent', 2, 'BRENT'], ['xyz:NATGAS', 'Gaz naturel', 3, 'NATGAS'], ['xyz:SP500', 'S&P 500', 1, 'SPX'], ['xyz:XYZ100', 'US Tech 100', 1, 'NAS100'], ['xyz:JP225', 'Japon 225', 0, 'NIKKEI'], ['BTC', 'Bitcoin', 0, 'BTCUSD'], ['ETH', 'Ethereum', 1, 'ETHUSD']];
-const TV = {GOLD: 'OANDA:XAUUSD', XAUUSD: 'OANDA:XAUUSD', OR: 'OANDA:XAUUSD', SILVER: 'OANDA:XAGUSD', XAGUSD: 'OANDA:XAGUSD', COPPER: 'OANDA:XCUUSD', WTI: 'TVC:USOIL', BRENT: 'TVC:UKOIL', NATGAS: 'OANDA:NATGASUSD', SPX: 'OANDA:SPX500USD', SP500: 'OANDA:SPX500USD', NAS100: 'OANDA:NAS100USD', US30: 'OANDA:US30USD', DAX: 'OANDA:DE30EUR', NIKKEI: 'OANDA:JP225USD', DXY: 'CAPITALCOM:DXY', VIX: 'CAPITALCOM:VIX', BTCUSD: 'COINBASE:BTCUSD', BTC: 'COINBASE:BTCUSD', ETHUSD: 'COINBASE:ETHUSD', US10Y: 'FRED:DGS10', US02Y: 'FRED:DGS2'};
 const ORDER = ['EUR', 'GBP', 'AUD', 'NZD', 'USD', 'CAD', 'CHF', 'JPY'], pairOf = (a, b) => ORDER.indexOf(a) < ORDER.indexOf(b) ? [a, b] : [b, a];
 const PAIRS = G8.flatMap((a, i) => G8.slice(i + 1).map(b => pairOf(a, b).join(''))).sort();
-const tvSym = s => TV[s] || (/^[A-Z]{6}$/.test(s) && CCY.includes(s.slice(0, 3)) && CCY.includes(s.slice(3)) ? 'OANDA:' + s : null);
 
-const PAGES = {VUE: 'Accueil', GRAPH: 'Graphiques', HEAT: 'Heatmap', BC: 'Banques centrales', MACRO: 'Macro', COT: 'COT', CAL: 'Calendrier', NEWS: 'News', SAISON: 'Saisonnalité'};
-const S = {page: 'VUE', per: '1J', chart: store('chart') || 'EURUSD', cb: 'USD', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', ct: 'next', ei: true, ec: '', news: [], lv: {}, D: {}};
+const PAGES = {VUE: 'Accueil', BC: 'Banques centrales', MACRO: 'Macro', COT: 'COT', CAL: 'Calendrier', NEWS: 'News', SAISON: 'Saisonnalité'};
+const S = {page: 'VUE', per: '1J', cb: 'USD', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', ct: 'next', ei: true, ec: '', news: [], D: {}};
 
 /* ---------- données ---------- */
 const json = async u => { const r = await fetch(u); if (!r.ok) throw Error(r.status); return r.json() };
@@ -41,21 +37,9 @@ const chg = (a, b, p) => { const n = S.D.fx.days.length - 1; return (cross(a, b,
 const strength = p => CCY.map(c => [c, CCY.filter(x => x !== c).reduce((s, x) => s + chg(c, x, p), 0) / 7]).sort((a, b) => b[1] - a[1]);
 const mac = (c, k) => S.D.macro.data[c]?.[k];
 
-/* ---------- flux en direct ---------- */
-let ws, wt = 1000, last = 0, dirty = false;
-function connect() {
-  ws = new WebSocket('wss://api.hyperliquid.xyz/ws');
-  ws.onopen = () => { wt = 1000; last = Date.now(); for (const [c] of MK) ws.send(JSON.stringify({method: 'subscribe', subscription: {type: 'activeAssetCtx', coin: c}})) };
-  ws.onmessage = e => { last = Date.now(); let m; try { m = JSON.parse(e.data) } catch (x) { return } if (m.channel !== 'activeAssetCtx') return; const {coin, ctx} = m.data, o = S.lv[coin] || {}, p = +(ctx.midPx || ctx.markPx); if (p !== o.p) { S.lv[coin] = {p, o: +ctx.prevDayPx, f: o.p ? (p > o.p ? 'fu' : 'fd') : ''}; dirty = true } };
-  ws.onclose = () => { setTimeout(connect, wt); wt = Math.min(2e4, wt * 2) }; ws.onerror = () => ws.close();
-}
-const lc = c => { const x = S.lv[c]; return x && x.o ? (x.p / x.o - 1) * 100 : NaN };
-
 /* ---------- briques ---------- */
 const pn = (cls, t, sub, body, keep) => `<section class="pn ${cls}"${keep ? ` data-keep="${esc(keep)}"` : ''}><div class="h"><b>${t}</b><span>${sub || ''}</span></div>${body}</section>`;
 const tabs = (k, list, cur, one) => `<div class="tb ${one ? 'one' : ''}">${list.map(([v, t]) => `<button data-k="${k}" data-v="${esc(v)}" class="${v === cur ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
-function bars(p) { if (!has('fx')) return wait('fx'); const l = strength(p), m = Math.max(...l.map(x => Math.abs(x[1]))) || 1; return l.map(([c, v]) => `<div class="br"><b class="am">${c}</b><div><i style="background:var(--${v >= 0 ? 'up' : 'dn'});width:${Math.abs(v) / m * 50}%;${v >= 0 ? 'left' : 'right'}:50%"></i></div><span class="${cl(v)}">${sg(v)} %</span></div>`).join('') }
-function live() { return `<table><thead><tr><th>Marché<th>Dernier<th>Var. 24 h</thead><tbody>${MK.map(([c, n, d, s]) => { const x = S.lv[c]; return `<tr data-c="${s}"><td class="am">${esc(n)}<td class="${x?.f || ''}">${x ? f(x.p, d) : '…'}<td class="${cl(lc(c))}">${sg(lc(c))} %` }).join('')}</table>` }
 /* sentiment : indice Fear & Greed de CNN, lu directement par le navigateur du visiteur, rien n'est stocké */
 const FGZ = [[0, 25, '#e5383b', 'Peur extrême'], [25, 45, '#ff8a5c', 'Peur'], [45, 55, '#6b645a', 'Neutre'], [55, 75, '#7fd6a0', 'Avidité'], [75, 100, '#21b46a', 'Avidité extrême']], zone = v => FGZ.find(z => v < z[1]) || FGZ[4];
 const FGC = [['market_momentum_sp500', 'Momentum du S&P 500', 'S&P 500 contre sa moyenne mobile 125 jours'], ['stock_price_strength', 'Force des actions', 'Plus hauts contre plus bas sur 52 semaines, NYSE'], ['stock_price_breadth', 'Largeur du marché', 'Volume des hausses contre volume des baisses'], ['put_call_options', 'Options put/call', 'Ratio put/call sur 5 jours'], ['market_volatility_vix', 'Volatilité', 'VIX contre sa moyenne mobile 50 jours'], ['safe_haven_demand', 'Valeurs refuges', 'Actions contre obligations d\'État sur 20 jours'], ['junk_bond_demand', 'Obligations à risque', 'Écart de rendement junk bonds contre investment grade']];
@@ -174,16 +158,6 @@ const P = {
       + pn('c4 home', 'Calendrier', 'heure de ton appareil', `<div id="nx">${nextEv()}</div>${evTabs()}<div class="sc" id="cal">${evList()}${evNote}</div>`)
       + pn('c3 home', 'Sentiment du marché', 'Fear & Greed', '<div class="sc"><div id="fg"></div><div class="sub">VIX</div><div id="vx"></div><div class="tv" id="tvv" style="height:150px"></div><div class="pad dim" style="font-size:12.5px">Courbe TradingView : CFD calé sur les futures, donc souvent au-dessus du VIX officiel.</div><div id="s2"></div></div>', 'sent');
   },
-  GRAPH() {
-    const L = ['EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'USDCAD', 'AUDUSD', 'NZDUSD', 'EURJPY', 'GBPJPY', 'CHFJPY', 'DXY', 'GOLD', 'SILVER', 'WTI', 'NAS100', 'SPX', 'VIX', 'US10Y', 'BTCUSD'];
-    return pn('c3', 'Marchés', 'en direct', `<div class="sc" id="live">${live()}</div>`) + pn('c9', esc(S.chart), 'TradingView', tabs('chart', (L.includes(S.chart) ? L : [S.chart, ...L]).map(x => [x, x]), S.chart, 1) + '<div class="tv" id="tv"></div>', 'g' + S.chart);
-  },
-  HEAT() {
-    if (!has('fx')) return pn('', 'Heatmap', '', wait('fx')); const m = Math.max(...CCY.flatMap(a => CCY.map(b => a === b ? 0 : Math.abs(chg(a, b, S.per))))) || 1, T = Object.keys(back).concat('AN').map(x => [x, x === 'AN' ? 'Année' : x]);
-    return pn('c8', 'Heatmap', 'fixing BCE du ' + jm(lastOf(S.D.fx.days)), tabs('per', T, S.per) + `<div class="sc"><table class="hm"><thead><tr><th>%${CCY.map(c => `<th>${c}`).join('')}</thead>${CCY.map(a => `<tr><td class="am">${a}${CCY.map(b => { if (a === b) return '<td class="dim">·'; const v = chg(a, b, S.per); return `<td style="background:rgba(${v >= 0 ? '24,150,84' : '205,58,46'},${Math.min(1, .12 + Math.abs(v) / m)})">${sg(v)}` }).join('')}`).join('')}</table></div><div class="pad dim">Lecture : devise de la ligne contre devise de la colonne. Vert = la devise de la ligne monte.</div>`)
-      + pn('c4', 'Force des devises', S.per === 'AN' ? 'Année' : S.per, `<div class="pad" style="padding-inline:0">${bars(S.per)}</div><div class="pad dim">Variation moyenne contre les 7 autres devises.</div>`)
-      + pn('', 'Cours en direct', 'TradingView', '<div class="tv" id="tvx" style="height:420px"></div>', 'x');
-  },
   BC() {
     if (!has('rates')) return pn('', 'Banques centrales', '', wait('rates')); const r = S.D.rates.cb[S.cb], u = has('us') ? S.D.us : null, R = u && lastOf(u.rows), Q = u && u.rows[Math.max(0, u.rows.length - 22)];
     return pn('c7', 'Taux directeurs', 'clique une banque', `<div class="sc">${cbTable(1)}</div><div class="pad dim">Taux réel = taux directeur moins inflation sur un an. Les dates de mouvement sont celles d\'entrée en vigueur, parfois quelques jours après l\'annonce.</div>`)
@@ -221,8 +195,6 @@ function sessions() { const n = new Date(), H = n.getHours() + n.getMinutes() / 
 function widget(sel, name, cfg) { const b = $(sel); if (!b || b.firstChild) return; b.innerHTML = '<div class="tradingview-widget-container" style="height:100%"><div class="tradingview-widget-container__widget" style="height:100%"></div></div>'; const s = document.createElement('script'); s.src = `https://s3.tradingview.com/external-embedding/embed-widget-${name}.js`; s.async = true; s.textContent = JSON.stringify(cfg); s.onerror = () => { b.innerHTML = '<div class="pad dim">TradingView ne se charge pas. Vérifie ton bloqueur de publicités.</div>' }; b.firstChild.append(s) }
 const AFTER = {
   VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent() },
-  GRAPH() { widget('#tv', 'advanced-chart', {autosize: true, symbol: tvSym(S.chart) || S.chart, interval: 'D', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, theme: 'dark', style: '1', locale: 'fr', backgroundColor: '#121211', gridColor: 'rgba(60,56,50,.35)', allow_symbol_change: true, support_host: 'https://www.tradingview.com'}) },
-  HEAT() { widget('#tvx', 'forex-cross-rates', {width: '100%', height: '100%', currencies: G8, isTransparent: true, colorTheme: 'dark', locale: 'fr', backgroundColor: '#121211'}) },
   BC() { if (!has('rates')) return; const r = S.D.rates.cb[S.cb]; draw('g1', [...r.hist, [today(), r.rate]], {time: 1, step: 1, d: 2, lab: t => t.slice(0, 4)}); if (has('us')) draw('g2', S.D.us.rows.filter(x => x[2]).map(x => [x[0], x[2]]), {d: 2}) },
   MACRO() { if (has('macro')) { const a = mac(S.macC, S.mac) || []; if (a.length > 1) draw('g1', a, {bars: S.mac.startsWith('gdp'), zero: S.mac.startsWith('gdp'), d: S.mac === 'y10' ? 2 : 1}) } },
   COT() { if (has('cot')) draw('g1', S.D.cot.data[S.cot].map(x => [x[0], x[1] - x[2]]), {bars: 1, zero: 1, d: 0, time: 1}) },
@@ -236,23 +208,22 @@ function render() {
 }
 function go(p) { if (location.hash.slice(1) !== p) location.hash = p; else { S.page = p; render() } }
 addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PAGES[p]) { S.page = p; render(); scrollTo(0, 0) } });
-const openChart = s => { S.chart = s; store('chart', s); go('GRAPH') };
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-p],[data-k],[data-c],[data-y]'); if (!b) return; const d = b.dataset;
-  if (d.p) return go(d.p); if (d.c) return openChart(d.c);
-  const k = d.k || d.y; if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v; if (k === 'chart') store('chart', d.v);
+  const b = e.target.closest('[data-p],[data-k],[data-y]'); if (!b) return; const d = b.dataset;
+  if (d.p) return go(d.p);
+  const k = d.k || d.y; if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
   render();
 });
 
 /* ---------- commande ---------- */
-const AL = {ACCUEIL: 'VUE', HOME: 'VUE', MENU: 'VUE', BANQUES: 'BC', TAUX: 'BC', CALENDRIER: 'CAL', AGENDA: 'CAL', SAISONNALITE: 'SAISON', SAISONNALITÉ: 'SAISON', HEATMAP: 'HEAT', INFO: 'NEWS', GRAPHIQUE: 'GRAPH'};
-const HINT = 'Page, devise ou paire : COT, JPY, EURUSD'; $('#q').placeholder = HINT;
+const AL = {ACCUEIL: 'VUE', HOME: 'VUE', MENU: 'VUE', BANQUES: 'BC', TAUX: 'BC', CALENDRIER: 'CAL', AGENDA: 'CAL', SAISONNALITE: 'SAISON', SAISONNALITÉ: 'SAISON', INFO: 'NEWS'};
+const HINT = 'Page ou devise : COT, MACRO, JPY'; $('#q').placeholder = HINT;
 const say = m => { $('#q').value = ''; $('#q').placeholder = m; clearTimeout(say.t); say.t = setTimeout(() => $('#q').placeholder = HINT, 6000) };
 $('#cmd').onsubmit = e => {
   e.preventDefault(); const v = $('#q').value.trim().toUpperCase().replace(/[/\s.]/g, ''); $('#q').value = ''; if (!v) return;
-  if (v === 'AIDE' || v === 'HELP') return say(Object.keys(PAGES).join(' ') + ' ou une paire'); const p = PAGES[v] ? v : AL[v]; if (p) return go(p);
-  if (CCY.includes(v)) { S.macC = v; return go('Macro') } if (tvSym(v)) return openChart(v);
-  if (/^[A-Z]{6}$/.test(v)) return say(`« ${v} » n'est pas une paire connue`); if (/^[A-Z0-9:]{1,12}$/.test(v)) return openChart(v); say('Commande inconnue')
+  if (v === 'AIDE' || v === 'HELP') return say(Object.keys(PAGES).join(' ') + ' ou une devise'); const p = PAGES[v] ? v : AL[v]; if (p) return go(p);
+  if (CCY.includes(v)) { S.macC = v; return go('Macro') }
+  say('Commande inconnue')
 };
 addEventListener('keydown', e => { if (!/INPUT|SELECT/.test(document.activeElement.tagName) && /^[a-z0-9]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) $('#q').focus() });
 
@@ -288,12 +259,9 @@ function jetstream() {
 function clock() {
   $('#clk').innerHTML = SES.slice().reverse().map(([c, z, o, e]) => { const l = local(z), on = !/S(at|un)/.test(l.weekday) && l.h >= o && l.h < e; return `<span title="${on ? 'Séance ouverte' : 'Séance fermée'}"><i class="${on ? 'on' : ''}"></i>${c} <span class="num">${l.hour}:${l.minute}</span></span>` }).join('');
   if ($('#nx')) $('#nx').innerHTML = nextEv();
-  if (ws?.readyState === 1) { const q = Date.now() - last; if (q > 45e3) ws.close(); else if (q > 15e3) ws.send('{"method":"ping"}') }
 }
-function quotes() { const q = $('#qs'); if (!q.children.length) q.innerHTML = MK.map(([c, n, d, s]) => `<button class="qt" data-c="${s}"><span>${esc(n)}<em></em></span><b>…</b></button>`).join(''); MK.forEach(([c, n, d], i) => { const x = S.lv[c]; if (!x) return; const b = q.children[i], e = b.querySelector('em'), p = b.querySelector('b'), t = f(x.p, d); if (p.textContent !== t) { p.textContent = t; p.className = ''; void p.offsetWidth; p.className = x.f } e.textContent = sg(lc(c)) + ' %'; e.className = cl(lc(c)) }) }
-function foot() { const s = S.D.status; $('#ft').innerHTML = `${s && !s.err ? `Données mises à jour le ${new Date(s.at).toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'})}. ` : ''}Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, CNN, Cboe, Forex Factory, biquote, investingLive, TradingView et les comptes Bluesky des rédactions. Prix en direct : contrats perpétuels Hyperliquid, qui peuvent s'écarter du cours de ton courtier. Information seulement, pas un conseil d'investissement.` }
-setInterval(() => { if (!dirty || document.hidden) return; dirty = false; quotes(); if ($('#live')) $('#live').innerHTML = live(); for (const k in S.lv) S.lv[k].f = '' }, 1000);
+function foot() { const s = S.D.status; $('#ft').innerHTML = `${s && !s.err ? `Données mises à jour le ${new Date(s.at).toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'})}. ` : ''}Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, CNN, Cboe, Forex Factory, biquote, investingLive, TradingView et les comptes Bluesky des rédactions. Information seulement, pas un conseil d'investissement.` }
 setInterval(clock, 1000); setInterval(loadNews, 3e5); setInterval(loadFG, 3e5); setInterval(() => { loadAll() }, 9e5); setInterval(() => { if ($('#ses')) $('#ses').innerHTML = sessions() }, 6e4);
 if (PAGES[location.hash.slice(1)]) S.page = location.hash.slice(1);
-quotes(); render(); clock(); connect(); loadNews(); loadFG(); loadAll().then(loadBQ);
+render(); clock(); loadNews(); loadFG(); loadAll().then(loadBQ);
 let bqt = 0; setInterval(() => { const n = Date.now(), hot = (S.ev || []).some(o => o.a == null && o.f != null && n > o.t - 5e3 && n < o.t + 9e5); if (n - bqt > (hot ? 15e3 : 12e4)) { bqt = n; if (!document.hidden) loadBQ() } }, 5e3);
