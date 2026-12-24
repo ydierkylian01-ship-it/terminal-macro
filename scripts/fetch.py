@@ -1,0 +1,190 @@
+"""Récupère les données publiques du terminal et écrit site/data/*.json.
+Chaque bloc est indépendant : si une source tombe, la dernière version en ligne est gardée."""
+import csv, io, json, os, sys, time, urllib.parse, urllib.request, zipfile
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+
+OUT = 'site/data'
+SITE = os.environ.get('SITE_URL', '')
+UA = {'User-Agent': 'terminal-macro/1.0 (+https://github.com/ydierkylian01-ship-it/terminal-macro)', 'Accept': '*/*'}
+CCY = {'USD': ('US', 'USA'), 'EUR': ('XM', 'EA20'), 'GBP': ('GB', 'GBR'), 'JPY': ('JP', 'JPN'), 'CHF': ('CH', 'CHE'),
+       'CAD': ('CA', 'CAN'), 'AUD': ('AU', 'AUS'), 'NZD': ('NZ', 'NZL'), 'SEK': ('SE', 'SWE'), 'NOK': ('NO', 'NOR')}
+BIS = {v[0]: k for k, v in CCY.items()}
+OECD = {v[1]: k for k, v in CCY.items()} | {'EA': 'EUR', 'EA21': 'EUR'}
+TODAY = datetime.now(timezone.utc).date()
+
+
+def get(url, timeout=90, tries=3):
+    for i in range(tries):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout).read()
+        except Exception:
+            if i == tries - 1:
+                raise
+            time.sleep(4 * (i + 1))
+
+
+def rows(b):
+    return csv.DictReader(io.StringIO(b.decode('utf-8-sig')))
+
+
+def bis(flow):
+    z = zipfile.ZipFile(io.BytesIO(get(f'https://data.bis.org/static/bulk/{flow}_csv_flat.zip', 180)))
+    r = csv.reader(io.TextIOWrapper(z.open(z.namelist()[0]), 'utf-8'))
+    head = [h.split(':')[0] for h in next(r)]
+    ix = {h: i for i, h in enumerate(head)}
+    for x in r:
+        yield {k: x[ix[k]].split(':')[0] for k in ('FREQ', 'REF_AREA', 'TIME_PERIOD', 'OBS_VALUE', 'UNIT_MEASURE')}
+
+
+def fx():
+    since = TODAY - timedelta(days=400)
+    d = json.loads(get(f'https://api.frankfurter.dev/v1/{since}..?base=USD&symbols=' + ','.join(c for c in CCY if c != 'USD')))
+    days = sorted(d['rates'])
+    return {'source': 'BCE (taux de référence quotidiens)', 'days': days,
+            'usd': {c: ([1] * len(days) if c == 'USD' else [d['rates'][t].get(c) for t in days]) for c in CCY}}
+
+
+def season():
+    out = {}
+    for y in range(TODAY.year - 21, TODAY.year + 1, 3):
+        a, b = f'{y}-01-01', min(date(y + 2, 12, 31), TODAY)
+        d = json.loads(get(f'https://api.frankfurter.dev/v1/{a}..{b}?base=USD&symbols=' + ','.join(c for c in CCY if c != 'USD')))
+        for t in sorted(d['rates']):
+            out[t[:7]] = d['rates'][t]
+    m = [k for k in sorted(out) if k < f'{TODAY:%Y-%m}']
+    return {'source': 'BCE, fins de mois', 'months': m, 'usd': {c: ([1] * len(m) if c == 'USD' else [out[k].get(c) for k in m]) for c in CCY}}
+
+
+def rates():
+    h = defaultdict(list)
+    for r in bis('WS_CBPOL'):
+        c = BIS.get(r['REF_AREA'])
+        if c and r['FREQ'] == 'D' and r['TIME_PERIOD'] >= '2015-01-01' and r['OBS_VALUE'] not in ('', 'NaN'):
+            h[c].append((r['TIME_PERIOD'], float(r['OBS_VALUE'])))
+    if len(h) < 10:
+        raise ValueError('BRI incomplète')
+    extra = defaultdict(list)
+
+    def national(c, fn):
+        try:
+            extra[c] = fn()
+        except Exception as e:
+            print('  taux', c, 'source nationale indisponible :', e)
+    s = TODAY - timedelta(days=60)
+    national('USD', lambda: [(r['observation_date'], float(r['DFEDTARU']) - .125) for r in rows(get(f'https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU&cosd={s}', 40, 2)) if r['DFEDTARU'] not in ('', '.')])
+    national('CAD', lambda: [(o['d'], float(o['V39079']['v'])) for o in json.loads(get('https://www.bankofcanada.ca/valet/observations/V39079/json?recent=40', 40, 2))['observations']])
+    national('GBP', lambda: [(f"{datetime.strptime(r['DATE'], '%d %b %Y'):%Y-%m-%d}", float(r['IUDBEDR'])) for r in rows(get(f'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom={s:%d/%b/%Y}&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N', 40, 2))])
+    national('EUR', lambda: [(r['TIME_PERIOD'], float(r['OBS_VALUE'])) for r in rows(get('https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV?lastNObservations=30&format=csvdata', 90, 1))])
+    ann = json.load(open('scripts/decisions.json'))
+    out = {}
+    for c, v in h.items():
+        last = max(t for t, _ in v)
+        v = dict(v) | {t: x for t, x in extra[c] if t > last}
+        for a in ann.get(c, []):                       # décision annoncée, pas encore dans les séries
+            if a['date'] > max(v) or all(x != a['rate'] for t, x in v.items() if t >= a['date']):
+                for t in [t for t in v if t >= a['date']]:
+                    del v[t]
+                v[a['date']] = a['rate']
+        ch, prev = [], None
+        for t in sorted(v):
+            if v[t] != prev:
+                ch.append([t, v[t]])
+                prev = v[t]
+        out[c] = {'rate': ch[-1][1], 'since': ch[-1][0], 'prev': ch[-2][1] if len(ch) > 1 else None, 'asof': max(v), 'hist': ch}
+    return {'source': 'BRI et banques centrales', 'cb': out}
+
+
+def macro():
+    d = defaultdict(lambda: defaultdict(dict))           # devise -> indicateur -> période -> valeur
+    areas = '+'.join(OECD)
+    for r in bis('WS_LONG_CPI'):
+        c = BIS.get(r['REF_AREA'])
+        if c and r['FREQ'] == ('Q' if c == 'NZD' and False else 'M') and r['UNIT_MEASURE'] == '771' and r['TIME_PERIOD'] >= '2021-01' and r['OBS_VALUE'] not in ('', 'NaN'):
+            d[c]['cpi'][r['TIME_PERIOD']] = float(r['OBS_VALUE'])
+    base = 'https://sdmx.oecd.org/public/rest/data/OECD.SDD.'
+    tail = '&dimensionAtObservation=AllDimensions&format=csvfile'
+    for flow in ('DSD_PRICES@DF_PRICES_ALL', 'DSD_PRICES_COICOP2018@DF_PRICES_C2018_ALL'):
+        try:
+            for r in rows(get(f'{base}TPS,{flow},1.0/{areas}.M.N.CPI.PA._T.N.GY?startPeriod=2021-01{tail}')):
+                if r['OBS_VALUE'] and OECD[r['REF_AREA']] != 'EUR':
+                    d[OECD[r['REF_AREA']]]['cpi'][r['TIME_PERIOD']] = float(r['OBS_VALUE'])
+        except Exception as e:
+            print('  inflation OCDE', flow, e)
+    try:
+        j = json.loads(get('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&geo=EA&coicop18=TOTAL&unit=RCH_A&sinceTimePeriod=2021-01'))
+        for t, i in j['dimension']['time']['category']['index'].items():
+            if str(i) in j['value']:
+                d['EUR']['cpi'][t] = j['value'][str(i)]
+    except Exception as e:
+        print('  inflation Eurostat', e)
+    want = {('M', 'UNEMP'): 'une', ('Q', 'UNEMP'): 'uneq', ('Q', 'B1GQ_Q', 'GY'): 'gdpy', ('Q', 'B1GQ_Q', 'G1'): 'gdpq', ('M', 'IRLT'): 'y10', ('M', 'IR3TIB'): 'm3'}
+    for r in rows(get(f'{base}STES,DSD_KEI@DF_KEI,4.0/{areas}.M+Q.UNEMP+B1GQ_Q+IRLT+IR3TIB....?startPeriod=2021-01{tail}')):
+        k = want.get((r['FREQ'], r['MEASURE'])) or want.get((r['FREQ'], r['MEASURE'], r['TRANSFORMATION']))
+        if k and r['OBS_VALUE']:
+            d[OECD[r['REF_AREA']]][k][r['TIME_PERIOD']] = float(r['OBS_VALUE'])
+    out = {}
+    for c in CCY:
+        x = d[c]
+        if not x['une']:
+            x['une'] = x['uneq']
+        out[c] = {k: [[t, round(v, 2)] for t, v in sorted(x[k].items())][-24:] for k in ('cpi', 'une', 'gdpy', 'gdpq', 'y10', 'm3')}
+    if sum(1 for c in out if out[c]['cpi'] and out[c]['gdpy']) < 8:
+        raise ValueError('données macro incomplètes')
+    return {'source': 'OCDE, Eurostat, BRI', 'data': out}
+
+
+COT = {'099741': 'EUR', '096742': 'GBP', '097741': 'JPY', '092741': 'CHF', '090741': 'CAD', '232741': 'AUD', '112741': 'NZD', '098662': 'USD',
+       '088691': 'GOLD', '084691': 'SILVER', '085692': 'COPPER', '067651': 'WTI', '13874A': 'SP500', '209742': 'NASDAQ', '133741': 'BTC'}
+
+
+def cot():
+    q = urllib.parse.urlencode({'$select': 'cftc_contract_market_code as c,report_date_as_yyyy_mm_dd as d,noncomm_positions_long_all as l,noncomm_positions_short_all as s,open_interest_all as o',
+                                '$where': 'cftc_contract_market_code in(' + ','.join(f"'{k}'" for k in COT) + f") and report_date_as_yyyy_mm_dd>'{TODAY - timedelta(days=1096)}'",
+                                '$order': 'd', '$limit': '9000'})
+    o = defaultdict(list)
+    for r in json.loads(get('https://publicreporting.cftc.gov/resource/6dca-aqww.json?' + q)):
+        o[COT[r['c']]].append([r['d'][:10], int(r['l']), int(r['s']), int(r['o'])])
+    if len(o) < 8:
+        raise ValueError('COT incomplet')
+    return {'source': 'CFTC, rapport Legacy, futures seuls', 'data': o}
+
+
+def cal():
+    j = json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json'))
+    return {'source': 'Forex Factory', 'events': [[e['date'], e['country'], e['title'], e['impact'], e.get('forecast', ''), e.get('previous', '')] for e in j]}
+
+
+def us():
+    o = {}
+    for y in (TODAY.year - 1, TODAY.year):
+        try:
+            for r in rows(get(f'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{y}/all?type=daily_treasury_yield_curve&field_tdr_date_value={y}&_format=csv')):
+                o[f"{datetime.strptime(r['Date'], '%m/%d/%Y'):%Y-%m-%d}"] = [float(r[k]) if r.get(k) else None for k in ('3 Mo', '2 Yr', '5 Yr', '10 Yr', '30 Yr')]
+        except Exception as e:
+            print('  Trésor', y, e)
+    if not o:
+        raise ValueError('vide')
+    return {'source': 'Trésor américain', 'cols': ['3 mois', '2 ans', '5 ans', '10 ans', '30 ans'], 'rows': [[t, *v] for t, v in sorted(o.items())][-260:]}
+
+
+os.makedirs(OUT, exist_ok=True)
+status = {}
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us).items():
+    p = f'{OUT}/{name}.json'
+    try:
+        d = fn() | {'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}
+        status[name] = 'ok'
+    except Exception as e:
+        print('ÉCHEC', name, repr(e))
+        status[name] = 'ancienne version'
+        try:
+            d = json.loads(get(f'{SITE}/data/{name}.json', 30, 2))
+        except Exception:
+            status[name] = 'indisponible'
+            continue
+    json.dump(d, open(p, 'w'), separators=(',', ':'), ensure_ascii=False)
+    print(name, status[name], os.path.getsize(p))
+json.dump({'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}', 'status': status}, open(f'{OUT}/status.json', 'w'), ensure_ascii=False)
+if sum(v == 'indisponible' for v in status.values()) > 3:
+    sys.exit('trop de sources en panne')
