@@ -12,7 +12,7 @@ Terminal macro forex : news en direct, calendrier, sentiment, banques centrales,
 - `scripts/odds.json` : premiers relevés de probabilités de taux (investingLive), complétés ensuite par le flux RSS
 - `.github/workflows/site.yml` : mise à jour toutes les 30 minutes en semaine, toutes les 4 heures le week-end
 
-Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, Fed (FRED), Banque du Canada, Banque d'Angleterre, Forex Factory, biquote, investingLive, Bluesky, TradingView, CNN.
+Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, Fed (FRED), Banque du Canada, Banque d'Angleterre, Fed d'Atlanta (Market Probability Tracker, usage personnel et éducatif), Forex Factory, biquote, investingLive, Bluesky, TradingView, CNN.
 
 Les dates de réunion 2027 sont dans `site/app.js` (`MEET`) : à renouveler fin 2027.
 
