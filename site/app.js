@@ -323,7 +323,7 @@ const P = {
   VUE() {
     return ugBox() + newsPn('c5 home')
       + pn('c4 home', 'Calendrier', 'heure de ton appareil', `<div id="nx">${nextEv()}</div>${evTabs()}<div class="sc" id="cal">${evList()}${evNote}</div>`)
-      + pn('c3 home', 'Sentiment du marché', 'Fear & Greed', '<div class="sc"><div id="fg"></div><div class="sub">VIX</div><div id="vx"></div><div class="tv" id="tvv" style="height:150px"></div><div class="pad dim" style="font-size:12.5px">Courbe TradingView : CFD calé sur les futures, donc souvent au-dessus du VIX officiel.</div><div id="s2"></div></div>', 'sent');
+      + pn('c3 home', 'Sentiment du marché', 'CNN', '<div class="sc"><div id="fg"></div><div class="sub">VIX</div><div id="vx"></div><div class="tv" id="tvv" style="height:150px"></div><div class="pad dim" style="font-size:12.5px">Courbe TradingView : CFD calé sur les futures, donc souvent au-dessus du VIX officiel.</div><div id="s2"></div></div>', 'sent');
   },
   BC() {
     if (!has('rates')) return pn('', 'Banques centrales', '', wait('rates')); if (S.bc && has('odds')) return bcTabs() + bankView(S.bc) + (S.bc === 'USD' ? usRates() : '');
