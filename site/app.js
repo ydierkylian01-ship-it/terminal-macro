@@ -26,7 +26,7 @@ const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', ma
 const json = async u => { const r = await fetch(u); if (!r.ok) throw Error(r.status); return r.json() };
 async function loadAll() {
   try { S.D.status = await json(`data/status.json?v=${Date.now()}`) } catch (e) { S.D.status ??= {err: 1} } const key = encodeURIComponent(S.D.status.at || Math.floor(Date.now() / 3e5));
-  await Promise.all(['fx', 'season', 'rates', 'macro', 'cot', 'cal', 'us', 'vix', 'surp', 'ilive', 'odds'].map(async n => { try { S.D[n] = await json(`data/${n}.json?v=${key}`) } catch (e) { S.D[n] ??= {err: 1} } }));
+  await Promise.all(['fx', 'season', 'rates', 'macro', 'cot', 'cal', 'us', 'vix', 'surp', 'ilive', 'odds', 'eco'].map(async n => { try { S.D[n] = await json(`data/${n}.json?v=${key}`) } catch (e) { S.D[n] ??= {err: 1} } }));
   buildCal(); render(); foot();
 }
 const has = n => S.D[n] && !S.D[n].err;
@@ -36,7 +36,11 @@ function fxAt(p) { const d = S.D.fx, n = d.days.length - 1; if (p === 'AN') { co
 const cross = (a, b, i) => { const u = S.D.fx.usd; return u[b][i] / u[a][i] };
 const chg = (a, b, p) => { const n = S.D.fx.days.length - 1; return (cross(a, b, n) / cross(a, b, fxAt(p)) - 1) * 100 };
 const strength = p => CCY.map(c => [c, CCY.filter(x => x !== c).reduce((s, x) => s + chg(c, x, p), 0) / 7]).sort((a, b) => b[1] - a[1]);
-const mac = (c, k) => S.D.macro.data[c]?.[k];
+const mac = (c, k) => has('eco') && eco(c, k)?.h || S.D.macro?.data?.[c]?.[k];
+/* indicateurs officiels ; le 10 ans vient de l'OCDE */
+const eco = (c, k) => (S.D.eco?.data?.[c] || []).find(x => x.k === k);
+const fiche = c => [...(S.D.eco?.data?.[c] || []), ...(has('macro') && S.D.macro.data[c]?.y10?.length ? [{k: 'y10', n: 'Taux d\'État à 10 ans, moyenne du mois', u: '%', d: 2, s: 'OCDE', l: 'https://data-explorer.oecd.org/', h: S.D.macro.data[c].y10}] : [])];
+const evl = (x, v) => x.u === 'k' ? sg(v, x.d) + ' k' : f(v, x.d) + (x.u === '%' ? ' %' : '');
 
 /* ---------- briques ---------- */
 const pn = (cls, t, sub, body, keep) => `<section class="pn ${cls}"${keep ? ` data-keep="${esc(keep)}"` : ''}><div class="h"><b>${t}</b><span>${sub || ''}</span></div>${body}</section>`;
@@ -326,11 +330,14 @@ const P = {
     return bcTabs() + (has('odds') ? oddsAll() : pn('', 'Probabilités de taux', '', wait('odds'))) + pn('', 'Taux directeurs', 'touche une banque', `<div class="sc">${cbTable(1)}</div><div class="pad dim">Taux réel = taux directeur moins inflation sur un an. Les dates de mouvement sont celles d\'entrée en vigueur, parfois quelques jours après l\'annonce.</div>`);
   },
   MACRO() {
-    if (!has('macro')) return pn('', 'Macro', '', wait('macro')); const K = {cpi: ['Inflation', 1], une: ['Chômage', 1], gdpy: ['PIB sur 1 an', 1], gdpq: ['PIB trimestriel', 1], y10: ['Taux 10 ans', 2]}, cell = (c, k) => { const a = mac(c, k), z = lastOf(a), y = prevOf(a); if (!z) return '<td>–'; const d = y ? z[1] - y[1] : 0; return `<td><b>${f(z[1], K[k][1])}</b> <span class="${Math.abs(d) < .05 ? 'dim' : 'am'}">${Math.abs(d) < .05 ? '=' : d > 0 ? '▲' : '▼'}</span><br><span class="dim">${per(z[0])}</span>` };
-    const a = mac(S.macC, S.mac) || [];
-    return pn('', 'Macro par pays', 'en %, flèche = contre la publication précédente', `<div class="sc"><table><thead><tr><th>Zone<th>Taux directeur${Object.values(K).map(x => `<th>${x[0]}`).join('')}</thead>${CCY.map(c => `<tr data-y="macC" data-v="${c}" class="${c === S.macC ? 'on' : ''}"><td><b class="am">${c}</b> <span class="x">${ZONE[c]}</span><td>${has('rates') ? rateTxt(c, S.D.rates.cb[c].rate) : '–'}${Object.keys(K).map(k => cell(c, k)).join('')}`).join('')}</table></div>`)
-      + pn('c7', ZONE[S.macC], K[S.mac][0] + ', %', tabs('mac', Object.entries(K).map(([k, v]) => [k, v[0]]), S.mac) + (a.length > 1 ? chart('g1') : '<div class="pad dim">Pas de série pour cet indicateur.</div>'))
-      + pn('c5', 'Comparaison', K[S.mac][0] + ', dernière valeur', (() => { const l = CCY.map(c => [c, lastOf(mac(c, S.mac))]).filter(x => x[1]).sort((x, y) => y[1][1] - x[1][1]), m = Math.max(...l.map(x => Math.abs(x[1][1]))) || 1; return `<div class="pad" style="padding-inline:0">${l.map(([c, z]) => `<div class="br"><b class="am">${c}</b><div style="background:none"><i style="left:0;background:${z[1] >= 0 ? 'var(--a)' : 'var(--dn)'};width:${Math.abs(z[1]) / m * 100}%"></i></div><span>${f(z[1], K[S.mac][1])}</span></div>`).join('')}</div>` })());
+    if (!has('eco') || !has('macro')) return pn('', 'Macro', '', wait('eco')); const c = S.macC, L = fiche(c), x = L.find(y => y.k === S.mac) || L[0], C = {cpi: 'Inflation', core: 'Core', une: 'Chômage', gdpq: 'PIB trim.', gdpy: 'PIB 1 an'};
+    const cell = (z, k) => { const a = k === 'gdpq' ? S.D.macro.data[z]?.gdpq : (eco(z, k) || (k === 'core' ? eco(z, 'med') : null))?.h, v = lastOf(a), y = prevOf(a); if (!v) return `<td class="${k === 'gdpq' ? 'x' : ''}">–`; const d = y ? v[1] - y[1] : 0; return `<td class="${k === 'gdpq' ? 'x' : ''}"><b>${f(v[1], 1)}</b><span class="x"> <span class="${Math.abs(d) < .05 ? 'dim' : 'am'}">${Math.abs(d) < .05 ? '=' : d > 0 ? '▲' : '▼'}</span></span><br><small class="dim">${per(v[0])}</small>` };
+    const spark = h => { const V = h.slice(-24).map(p => p[1]), lo = Math.min(...V), hi = Math.max(...V); return V.length < 3 ? '' : `<svg class="spk" viewBox="0 0 90 24" preserveAspectRatio="none" aria-hidden="true"><path d="M${V.map((v, i) => `${(i / (V.length - 1) * 90).toFixed(1)} ${(2 + 20 * (hi - v) / (hi - lo || 1)).toFixed(1)}`).join('L')}" fill="none" stroke="var(--a)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>` };
+    const cmp = CCY.map(z => [z, fiche(z).find(y => y.k === x.k)]).filter(y => y[1] && y[1].u === x.u && y[1].n === x.n), m = Math.max(...cmp.map(y => Math.abs(lastOf(y[1].h)[1]))) || 1;
+    return pn('', 'Comparer les pays', 'en %, touche une ligne', `<div class="sc"><table class="cmp"><thead><tr><th>Zone<th>Taux${Object.entries(C).map(([k, n]) => `<th class="${k === 'gdpq' ? 'x' : ''}">${n}`).join('')}</thead>${CCY.map(z => `<tr data-y="macC" data-v="${z}" class="${z === c ? 'on' : ''}"><td><b class="am">${z}</b> <span class="x">${ZONE[z]}</span><td>${has('rates') ? `<span class="x">${rateTxt(z, S.D.rates.cb[z].rate)}</span><span class="mo">${f(S.D.rates.cb[z].rate)}</span>` : '–'}${Object.keys(C).map(k => cell(z, k)).join('')}`).join('')}</table></div>`)
+      + `<div class="bct" id="fic">${tabs('macC', CCY.map(z => [z, z]), c, 1)}</div>`
+      + pn('c7 haut', ZONE[c], 'source : clique le nom de l\'institut', `<table class="fic"><thead><tr><th>Indicateur<th>Dernier<th>Précédent<th class="x">24 derniers</thead>${L.map(y => { const v = lastOf(y.h), q = prevOf(y.h); return `<tr data-y="mac" data-v="${y.k}" class="${y.k === x.k ? 'on' : ''}"><td class="w">${y.n}<br><small class="dim">${per(v[0])} · <a href="${esc(y.l)}" target="_blank" rel="noopener">${esc(y.s)}</a></small><td><b>${evl(y, v[1])}</b><td class="dim">${q ? evl(y, q[1]) : '–'}<td class="x">${spark(y.h)}` }).join('')}</table>`)
+      + pn('c5 haut', x.n, ZONE[c], (x.h.length > 3 ? chart('g1') : '<div class="pad dim">Historique encore trop court pour une courbe. Il se remplit à chaque publication.</div>') + (cmp.length > 1 ? `<div class="sub">Autres pays, dernier chiffre</div><div class="pad" style="padding-inline:0">${cmp.sort((a, b) => lastOf(b[1].h)[1] - lastOf(a[1].h)[1]).map(([z, y]) => { const v = lastOf(y.h)[1]; return `<div class="br"><b class="am">${z}</b><div style="background:none"><i style="left:0;background:${v >= 0 ? 'var(--a)' : 'var(--dn)'};width:${Math.abs(v) / m * 100}%"></i></div><span>${evl(y, v)}</span></div>` }).join('')}</div>` : ''));
   },
   COT() {
     if (!has('cot')) return pn('', 'COT', '', wait('cot')); const N = {GOLD: 'Or', SILVER: 'Argent', COPPER: 'Cuivre', WTI: 'Pétrole WTI', SP500: 'S&P 500', NASDAQ: 'Nasdaq 100', BTC: 'Bitcoin'}, C = S.D.cot.data;
@@ -356,7 +363,7 @@ const AFTER = {
   VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent(); react(); flash() },
   NEWS() { react(); flash() },
   BC() { if (!has('rates')) return; pathDraw(); if (!S.bc) return; const r = S.D.rates.cb[S.bc]; draw('g1', [...r.hist, [today(), r.rate]], {time: 1, step: 1, d: 2, lab: t => t.slice(0, 4)}); if (S.bc === 'USD' && has('us')) draw('g2', S.D.us.rows.filter(x => x[2]).map(x => [x[0], x[2]]), {d: 2}) },
-  MACRO() { if (has('macro')) { const a = mac(S.macC, S.mac) || []; if (a.length > 1) draw('g1', a, {bars: S.mac.startsWith('gdp'), zero: S.mac.startsWith('gdp'), d: S.mac === 'y10' ? 2 : 1}) } },
+  MACRO() { if (!has('eco') || !has('macro')) return; const L = fiche(S.macC), x = L.find(y => y.k === S.mac) || L[0]; if (x.h.length > 3) draw('g1', x.h, {bars: /mois|trimestr|emploi/i.test(x.n) && !/chômage|10 ans/i.test(x.n), zero: /mois|trimestr|emploi/i.test(x.n) && !/chômage|10 ans/i.test(x.n), d: x.d}) },
   COT() { if (has('cot')) draw('g1', S.D.cot.data[S.cot].map(x => [x[0], x[1] - x[2]]), {bars: 1, zero: 1, d: 0, time: 1}) },
   SAISON() { if (has('season')) draw('g1', S.seaM, {bars: 1, zero: 1, d: 1, all: 1, notag: 1, lab: i => innerWidth < 600 ? MO[i][0].toUpperCase() : MO[i]}) }
 };
@@ -371,8 +378,8 @@ addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PAG
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-p],[data-k],[data-y]'); if (!b) return; const d = b.dataset;
   if (d.p) return go(d.p);
-  const k = d.k || d.y; if (k === 'nm') { try { localStorage.nm = d.v } catch (x) {} } if (k === 'uh') S.uh.push(d.v); else if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
-  if (['nt', 'nf', 'nc'].includes(k)) { S.nn = 60; leFil().vide = 0 } render(); if (['nt', 'nf', 'nc'].includes(k)) haut(); suite(); if (k === 'bc' && d.y) scrollTo(0, 0);
+  if (e.target.closest('a[href]')) return; const k = d.k || d.y; if (k === 'nm') { try { localStorage.nm = d.v } catch (x) {} } if (k === 'uh') S.uh.push(d.v); else if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
+  if (['nt', 'nf', 'nc'].includes(k)) { S.nn = 60; leFil().vide = 0 } render(); if (['nt', 'nf', 'nc'].includes(k)) haut(); suite(); if (k === 'bc' && d.y) scrollTo(0, 0); if (k === 'mac' && d.y && innerWidth < 1000) $('#g1')?.closest('.pn').scrollIntoView({block: 'start', behavior: 'smooth'}); if (k === 'macC' && d.y) $('#fic')?.scrollIntoView({block: 'start'});
 });
 
 /* ---------- commande ---------- */
@@ -430,7 +437,7 @@ function clock() {
   $('#clk').innerHTML = SES.slice().reverse().map(([c, z, o, e]) => { const l = local(z), on = !/S(at|un)/.test(l.weekday) && l.h >= o && l.h < e; return `<span title="${on ? 'Séance ouverte' : 'Séance fermée'}"><i class="${on ? 'on' : ''}"></i>${innerWidth < 600 ? {'New York': 'NY', Londres: 'LDN'}[c] || c : c} <span class="num">${l.hour}:${l.minute}</span></span>` }).join('');
   if ($('#nx')) $('#nx').innerHTML = nextEv(); if (jet && $('#nst')) $('#nst').textContent = 'en direct, ' + hm(Date.now());
 }
-function foot() { const s = S.D.status; $('#ft').innerHTML = `${s && !s.err ? `Données mises à jour le ${new Date(s.at).toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'})}. ` : ''}Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, CNN, Cboe, Fed d\'Atlanta, Banque d\'Angleterre, Forex Factory, biquote, investingLive, FinancialJuice, TradingView et les comptes Bluesky des rédactions. Information seulement, pas un conseil d'investissement.` }
+function foot() { const s = S.D.status; $('#ft').innerHTML = `${s && !s.err ? `Données mises à jour le ${new Date(s.at).toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'})}. ` : ''}Sources : BCE, BRI, OCDE, Eurostat, BLS, BEA, Census et Fed (via FRED), ONS, Statistique Canada, ABS, SECO et OFS (via la BNS), CFTC, Trésor américain, CNN, Cboe, Fed d\'Atlanta, Banque d\'Angleterre, Forex Factory, biquote, investingLive, FinancialJuice, TradingView et les comptes Bluesky des rédactions. Information seulement, pas un conseil d'investissement.` }
 setInterval(clock, 1000); /* Tout se met à jour seul : news à la seconde, secours toutes les 5 min (1 min si le flux est coupé), données dès que le serveur en publie, nouvelle version du site rechargée seule */
 let tn = Date.now(), th = 0, act = Date.now(); const VER = document.querySelector('script[src*="app.js"]').src.split('v=')[1];
 const news5 = force => { if (force || !document.hidden && Date.now() - tn > (jet ? 3e5 : 6e4)) { tn = Date.now(); loadNews() } };
