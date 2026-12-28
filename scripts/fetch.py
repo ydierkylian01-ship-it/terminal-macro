@@ -409,10 +409,193 @@ def odds():
     return {'source': "investingLive, Banque d'Angleterre, Fed d'Atlanta", 'weeks': sorted(wk.values(), key=lambda x: x['at'])[-26:], 'curves': cv}
 
 
+def eco():
+    """Indicateurs officiels par devise : dernier chiffre, historique et lien vers l'institut. Le calendrier complète ce qui manque ou vient de sortir."""
+    import concurrent.futures as cf
+    try:
+        old = json.loads(get(f'{SITE}/data/eco.json', 30, 1))['data']
+    except Exception:
+        old = {}
+    base = json.load(open(f'{OUT}/macro.json'))['data'] if os.path.exists(f'{OUT}/macro.json') else {}
+    Q = lambda t: f'{t[:4]}-Q{(int(t[5:7]) + 2) // 3}'
+    back = lambda t, n: (lambda k: f'{k // 4}-Q{k % 4 + 1}')(int(t[:4]) * 4 + int(t[-1]) - 1 - n) if 'Q' in t else (lambda k: f'{k // 12}-{k % 12 + 1:02d}')(int(t[:4]) * 12 + int(t[5:7]) - 1 - n)
+    pct = lambda d, n: {t: (v / d[back(t, n)] - 1) * 100 for t, v in d.items() if d.get(back(t, n))}
+    dif = lambda d, n=1: {t: v - d[back(t, n)] for t, v in d.items() if back(t, n) in d}
+    yy, mm = (lambda d: pct(d, 4 if 'Q' in next(iter(d)) else 12)), (lambda d: pct(d, 1))
+    since = f'{TODAY.year - 4}'
+
+    def fred(i, q=False):
+        return {(Q(r['observation_date']) if q else r['observation_date'][:7]): float(r[i]) for r in rows(get(f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={i}&cosd={since}-01-01', 60, 2)) if r[i] not in ('', '.')}
+
+    def es(ds, **k):
+        q = urllib.parse.urlencode({'format': 'JSON', 'sinceTimePeriod': since + ('-Q1' if ds.startswith('namq') else '-01'), **k})
+        j = json.loads(get(f'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{ds}?{q}', 60, 2))
+        if any(n > 1 for i, n in zip(j['id'], j['size']) if i != 'time'):
+            raise ValueError('plusieurs séries ' + str(dict(zip(j['id'], j['size']))))
+        return {t: j['value'][str(i)] for t, i in j['dimension']['time']['category']['index'].items() if str(i) in j['value']}
+
+    def ons(path):
+        j = json.loads(get(f'https://www.ons.gov.uk/{path}/data', 60, 2))
+        M = {m: i + 1 for i, m in enumerate('JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split())}
+        a = j.get('months') or j['quarters']
+        return {(f"{x['date'][:4]}-{x['date'][5:]}" if 'Q' in x['date'] else f"{x['date'][:4]}-{M[x['date'][5:8].upper()]:02d}"): float(x['value']) for x in a if x['date'][:4] >= since and x['value']}
+
+    def can(v, q=False):
+        r = urllib.request.Request('https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods', json.dumps([{'vectorId': v, 'latestN': 50}]).encode(), {**UA, 'Content-Type': 'application/json'})
+        j = json.loads(urllib.request.urlopen(r, timeout=60).read())[0]['object']['vectorDataPoint']
+        return {(Q(x['refPer']) if q else x['refPer'][:7]): float(x['value']) for x in j if x['value'] is not None}
+
+    def snb(cube, **k):
+        L = get(f'https://data.snb.ch/api/cube/{cube}/data/csv/en', 60, 2).decode('utf-8-sig').splitlines()
+        r = csv.DictReader(L[next(i for i, x in enumerate(L) if x.startswith('"Date"')):], delimiter=';')
+        return {x['Date']: float(x['Value']) for x in r if x['Value'] and x['Date'] >= since and all(x[a] == b for a, b in k.items())}
+
+    def aus(key):
+        r = list(rows(get(f'https://data.api.abs.gov.au/rest/data/{key}?startPeriod={since}&format=csvfile', 60, 1)))
+        if len({tuple(v for k, v in x.items() if k not in ('TIME_PERIOD', 'OBS_VALUE', 'OBS_STATUS', 'OBS_COMMENT')) for x in r}) != 1:
+            raise ValueError('plusieurs séries')
+        return {x['TIME_PERIOD']: float(x['OBS_VALUE']) for x in r if x['OBS_VALUE']}
+
+    def core(a):
+        o = {}
+        for fl in ('DSD_PRICES@DF_PRICES_ALL', 'DSD_PRICES_COICOP2018@DF_PRICES_C2018_ALL'):
+            try:
+                o |= {r['TIME_PERIOD']: float(r['OBS_VALUE']) for r in rows(get(f'https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,{fl},1.0/{a}.M.N.CPI.PA._TXCP01_NRG.N.GY?startPeriod={since}-01&dimensionAtObservation=AllDimensions&format=csvfile', 60, 1)) if r['OBS_VALUE']}
+            except Exception:
+                pass
+        return o
+
+    H, EL, EP = 'inflationandpriceindices/timeseries', 'employmentandlabourmarket/peopleinwork', 'employmentandlabourmarket'
+    B, EU, CE = 'https://www.', 'https://ec.europa.eu/eurostat/web/', 'https://economy-finance.ec.europa.eu/economic-forecast-and-surveys/business-and-consumer-surveys_en'
+    ST, OF, SN, AB = 'https://www150.statcan.gc.ca/t1/tbl1/fr/tv.action?pid=', 'https://www.bfs.admin.ch/bfs/fr/home/statistiques/', 'https://data.snb.ch/fr/topics/uvo/cube/', 'https://www.abs.gov.au/statistics/'
+    NZ, ME = 'https://www.stats.govt.nz/', 'https://www.meti.go.jp/english/statistics/tyo/'
+    hi = lambda c: (lambda: es('prc_hicp_minr', geo='EA', coicop18=c, unit='RCH_A'))
+    # clé, nom, unité, décimales, institut, lien, lecture directe, nom dans le calendrier, historique OCDE (clé de macro.json)
+    T = {
+        'USD': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'BLS', B + 'bls.gov/cpi/', lambda: yy(fred('CPIAUCNS')), 'CPI y/y', 'cpi'),
+                ('core', 'Inflation sous-jacente, 1 an', '%', 1, 'BLS', B + 'bls.gov/cpi/', lambda: yy(fred('CPILFENS')), 'Core CPI y/y', 0),
+                ('pce', 'Inflation PCE, 1 an', '%', 1, 'BEA', B + 'bea.gov/data/personal-consumption-expenditures-price-index', lambda: yy(fred('PCEPI')), 'PCE Price Index y/y', 0),
+                ('pcec', 'PCE sous-jacent, 1 an', '%', 1, 'BEA', B + 'bea.gov/data/personal-consumption-expenditures-price-index-excluding-food-and-energy', lambda: yy(fred('PCEPILFE')), 'Core PCE Price Index y/y', 0),
+                ('une', 'Chômage', '%', 1, 'BLS', B + 'bls.gov/cps/', lambda: fred('UNRATE'), 'Unemployment Rate', 'une'),
+                ('emp', 'Créations d\'emplois (NFP)', 'k', 0, 'BLS', B + 'bls.gov/ces/', lambda: dif(fred('PAYEMS')), 'Nonfarm Payrolls', 0),
+                ('wage', 'Salaire horaire, 1 an', '%', 1, 'BLS', B + 'bls.gov/ces/', lambda: yy(fred('CES0500000003')), 'Average Hourly Earnings y/y', 0),
+                ('gdpq', 'PIB trimestriel annualisé', '%', 1, 'BEA', B + 'bea.gov/data/gdp/gross-domestic-product', lambda: fred('A191RL1Q225SBEA', 1), 'GDP q/q', 0),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'BEA', B + 'bea.gov/data/gdp/gross-domestic-product', lambda: yy(fred('GDPC1', 1)), '', 'gdpy'),
+                ('ret', 'Ventes au détail, 1 mois', '%', 1, 'Census Bureau', B + 'census.gov/retail/index.html', lambda: mm(fred('RSAFS')), 'Retail Sales m/m', 0),
+                ('ind', 'Production industrielle, 1 mois', '%', 1, 'Fed', B + 'federalreserve.gov/releases/g17/current/default.htm', lambda: mm(fred('INDPRO')), 'Fed Industrial Production m/m', 0)],
+        'EUR': [('cpi', 'Inflation HICP, 1 an', '%', 1, 'Eurostat', EU + 'hicp', hi('TOTAL'), '', 'cpi'),
+                ('core', 'Inflation sous-jacente, 1 an', '%', 1, 'Eurostat', EU + 'hicp', hi('TOT_X_NRG_FOOD'), '', 0),
+                ('serv', 'Inflation des services, 1 an', '%', 1, 'Eurostat', EU + 'hicp', hi('SERV'), '', 0),
+                ('une', 'Chômage', '%', 1, 'Eurostat', EU + 'lfs', lambda: es('une_rt_m', geo='EA21', s_adj='SA', age='TOTAL', unit='PC_ACT', sex='T'), 'Unemployment Rate', 'une'),
+                ('emp', 'Emploi, 1 trimestre', '%', 1, 'Eurostat', EU + 'national-accounts', lambda: es('namq_10_pe', geo='EA21', na_item='EMP_DC', s_adj='SCA', unit='PCH_PRE_PER'), '', 0),
+                ('gdpq', 'PIB trimestriel', '%', 1, 'Eurostat', EU + 'national-accounts', lambda: es('namq_10_gdp', geo='EA21', na_item='B1GQ', s_adj='SCA', unit='CLV_PCH_PRE'), '', 'gdpq'),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'Eurostat', EU + 'national-accounts', lambda: es('namq_10_gdp', geo='EA21', na_item='B1GQ', s_adj='SCA', unit='CLV_PCH_SM'), '', 'gdpy'),
+                ('ret', 'Ventes au détail, 1 mois', '%', 1, 'Eurostat', EU + 'short-term-business-statistics', lambda: es('sts_trtu_m', geo='EA21', indic_bt='VOL_SLS', nace_r2='G47', s_adj='SCA', unit='PCH_PRE'), 'Retail Sales m/m', 0),
+                ('ind', 'Production industrielle, 1 mois', '%', 1, 'Eurostat', EU + 'short-term-business-statistics', lambda: es('sts_inpr_m', geo='EA21', indic_bt='PRD', nace_r2='B-D', s_adj='SCA', unit='PCH_PRE'), 'Industrial Production m/m', 0),
+                ('conf', 'Confiance des consommateurs', 'solde', 1, 'Commission européenne', CE, lambda: es('ei_bsco_m', geo='EA21', indic='BS-CSMCI', s_adj='SA', unit='BAL'), 'Consumer Confidence Index', 0),
+                ('esi', 'Sentiment économique', 'indice', 1, 'Commission européenne', CE, lambda: es('ei_bssi_m_r2', geo='EA21', indic='BS-ESI-I', s_adj='SA'), 'Economic Sentiment Indicator', 0)],
+        'GBP': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'ONS', B + 'ons.gov.uk/economy/inflationandpriceindices', lambda: ons(f'economy/{H}/d7g7/mm23'), 'Inflation Rate YoY', 'cpi'),
+                ('core', 'Inflation sous-jacente, 1 an', '%', 1, 'ONS', B + 'ons.gov.uk/economy/inflationandpriceindices', lambda: ons(f'economy/{H}/dko8/mm23'), 'Core Inflation Rate YoY', 0),
+                ('serv', 'Inflation des services, 1 an', '%', 1, 'ONS', B + 'ons.gov.uk/economy/inflationandpriceindices', lambda: ons(f'economy/{H}/d7nn/mm23'), '', 0),
+                ('une', 'Chômage (3 mois)', '%', 1, 'ONS', B + 'ons.gov.uk/employmentandlabourmarket', lambda: ons(f'{EP}/peoplenotinwork/unemployment/timeseries/mgsx/lms'), 'Unemployment Rate', 0),
+                ('emp', 'Emploi, variation sur 3 mois', 'k', 0, 'ONS', B + 'ons.gov.uk/employmentandlabourmarket', lambda: dif(ons(f'{EL}/employmentandemployeetypes/timeseries/mgrz/lms'), 3), 'Employment Change', 0),
+                ('wage', 'Salaires hors primes, 1 an', '%', 1, 'ONS', B + 'ons.gov.uk/employmentandlabourmarket/peopleinwork/earningsandworkinghours', lambda: ons(f'{EL}/earningsandworkinghours/timeseries/kai9/lms'), 'Average Earnings excl. Bonus (3Mo/Yr)', 0),
+                ('gdpm', 'PIB mensuel', '%', 1, 'ONS', B + 'ons.gov.uk/economy/grossdomesticproductgdp', lambda: ons('economy/grossdomesticproductgdp/timeseries/ecyx/mgdp'), 'GDP MoM', 0),
+                ('gdpq', 'PIB trimestriel', '%', 1, 'ONS', B + 'ons.gov.uk/economy/grossdomesticproductgdp', lambda: ons('economy/grossdomesticproductgdp/timeseries/ihyq/pn2'), '', 'gdpq'),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'ONS', B + 'ons.gov.uk/economy/grossdomesticproductgdp', lambda: ons('economy/grossdomesticproductgdp/timeseries/ihyr/pn2'), '', 'gdpy'),
+                ('ret', 'Ventes au détail, 1 mois', '%', 1, 'ONS', B + 'ons.gov.uk/businessindustryandtrade/retailindustry', lambda: mm(ons('businessindustryandtrade/retailindustry/timeseries/j5ek/drsi')), 'Retail Sales MoM', 0),
+                ('ind', 'Production industrielle, 1 mois', '%', 1, 'ONS', B + 'ons.gov.uk/economy/economicoutputandproductivity/output', lambda: mm(ons('economy/economicoutputandproductivity/output/timeseries/k222/diop')), 'Industrial Production MoM', 0)],
+        'JPY': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'Bureau de la statistique', 'https://www.e-stat.go.jp/dbview?sid=0004052037', None, 'CPI y/y', 'cpi'),
+                ('core', 'Hors produits frais, 1 an', '%', 1, 'Bureau de la statistique', 'https://www.e-stat.go.jp/dbview?sid=0004052037', None, 'Core CPI y/y', 0),
+                ('cc', 'Hors produits frais et énergie, 1 an', '%', 1, 'Bureau de la statistique', 'https://www.e-stat.go.jp/dbview?sid=0004052037', None, 'CPI excl. Food and Energy y/y', 0),
+                ('une', 'Chômage', '%', 1, 'Bureau de la statistique', 'https://www.stat.go.jp/data/roudou/longtime/03roudou.html', None, 'Unemployment Rate', 'une'),
+                ('wage', 'Salaires, 1 an', '%', 1, 'Ministère du Travail', 'https://www.mhlw.go.jp/english/database/db-l/monthly-labour.html', None, 'Labor Cash Earnings y/y', 0),
+                ('gdpq', 'PIB trimestriel', '%', 1, 'Cabinet Office', 'https://www.esri.cao.go.jp/en/sna/sokuhou/sokuhou_top.html', None, 'GDP q/q', 'gdpq'),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'Cabinet Office', 'https://www.esri.cao.go.jp/en/sna/sokuhou/sokuhou_top.html', None, '', 'gdpy'),
+                ('ret', 'Ventes au détail, 1 an', '%', 1, 'METI', ME + 'syoudou/index.html', None, 'Retail Sales y/y', 0),
+                ('ind', 'Production industrielle, 1 mois', '%', 1, 'METI', ME + 'iip/index.html', None, 'Industrial Production m/m', 0)],
+        'CHF': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'OFS, via la BNS', OF + 'prix/indice-prix-consommation.html', lambda: snb('plkopr', D0='VVP'), 'CPI y/y', 'cpi'),
+                ('core', 'Hors alimentation et énergie, 1 an', '%', 1, 'OFS, via l\'OCDE', OF + 'prix/indice-prix-consommation.html', lambda: core('CHE'), '', 0),
+                ('une', 'Chômage enregistré', '%', 1, 'SECO, via la BNS', 'https://www.seco.admin.ch/seco/fr/home/Arbeit/Arbeitslosenversicherung/arbeitslosenzahlen.html', lambda: snb('amarbma', D0='S1'), '', 0),
+                ('gdpq', 'PIB trimestriel, hors sport', '%', 1, 'SECO, via la BNS', 'https://www.seco.admin.ch/seco/fr/home/wirtschaftslage---wirtschaftspolitik/Wirtschaftslage/bip-quartalsschaetzungen-.html', lambda: snb('gdpap', D0='VVP', D1='BBIPS'), '', 0),
+                ('gdpy', 'PIB sur 1 an, hors sport', '%', 1, 'SECO, via la BNS', 'https://www.seco.admin.ch/seco/fr/home/wirtschaftslage---wirtschaftspolitik/Wirtschaftslage/bip-quartalsschaetzungen-.html', lambda: yy(snb('gdprpq', D0='WMF', D1='BBIPS')), '', 0),
+                ('ret', 'Ventes au détail réelles, 1 an', '%', 1, 'OFS, via la BNS', OF + 'industrie-services/commerce-detail.html', lambda: snb('conretail', D0='VVP2'), 'Retail Sales y/y', 0)],
+        'CAD': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'Statistique Canada', ST + '1810000401', lambda: yy(can(41690973)), 'CPI y/y', 'cpi'),
+                ('med', 'CPI médian, 1 an', '%', 1, 'Statistique Canada', ST + '1810025601', lambda: can(108785714), '', 0),
+                ('trim', 'CPI tronqué, 1 an', '%', 1, 'Statistique Canada', ST + '1810025601', lambda: can(108785715), '', 0),
+                ('une', 'Chômage', '%', 1, 'Statistique Canada', ST + '1410028701', lambda: can(2062815), 'Unemployment Rate', 'une'),
+                ('emp', 'Emploi, variation 1 mois', 'k', 1, 'Statistique Canada', ST + '1410028701', lambda: dif(can(2062811)), 'Employment Change', 0),
+                ('gdpm', 'PIB mensuel', '%', 1, 'Statistique Canada', ST + '3610043401', lambda: mm(can(65201210)), 'GDP m/m', 0),
+                ('gdpq', 'PIB trimestriel', '%', 1, 'Statistique Canada', ST + '3610010401', lambda: pct(can(62305752, 1), 1), '', 'gdpq'),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'Statistique Canada', ST + '3610010401', lambda: yy(can(62305752, 1)), '', 'gdpy'),
+                ('ret', 'Ventes au détail, 1 mois', '%', 1, 'Statistique Canada', ST + '2010005601', lambda: mm(can(1446859483)), 'Retail Sales m/m', 0)],
+        'AUD': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'ABS', AB + 'economy/price-indexes-and-inflation', lambda: aus('ABS,CPI/3.10001.10.50.M'), '', 'cpi'),
+                ('core', 'CPI tronqué, 1 an', '%', 1, 'ABS', AB + 'economy/price-indexes-and-inflation', lambda: aus('ABS,CPI/3.999902.20.50.M'), 'RBA Trimmed Mean CPI y/y', 0),
+                ('une', 'Chômage', '%', 1, 'ABS', AB + 'labour/employment-and-unemployment', lambda: aus('ABS,LF/M13.3.1599.20.AUS.M'), 'Unemployment Rate', 'une'),
+                ('emp', 'Emploi, variation 1 mois', 'k', 1, 'ABS', AB + 'labour/employment-and-unemployment', lambda: dif(aus('ABS,LF/M3.3.1599.20.AUS.M')), 'Employment Change', 0),
+                ('wage', 'Salaires, 1 trimestre', '%', 1, 'ABS', AB + 'economy/price-indexes-and-inflation/wage-price-index-australia', None, 'Wage Price Index q/q', 0),
+                ('gdpq', 'PIB trimestriel', '%', 1, 'ABS', AB + 'economy/national-accounts', None, 'GDP q/q', 'gdpq'),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'ABS', AB + 'economy/national-accounts', None, 'GDP y/y', 'gdpy'),
+                ('ret', 'Dépenses des ménages, 1 mois', '%', 1, 'ABS', AB + 'economy/finance/monthly-household-spending-indicator', None, 'Household Spending m/m', 0)],
+        'NZD': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'Stats NZ', NZ + 'indicators/consumers-price-index-cpi/', None, 'CPI y/y', 'cpi'),
+                ('cpiq', 'Inflation, 1 trimestre', '%', 1, 'Stats NZ', NZ + 'indicators/consumers-price-index-cpi/', None, 'CPI q/q', 0),
+                ('une', 'Chômage', '%', 1, 'Stats NZ', NZ + 'indicators/unemployment-rate/', None, 'Unemployment Rate', 'une'),
+                ('emp', 'Emploi, 1 trimestre', '%', 1, 'Stats NZ', NZ + 'indicators/employment-rate/', None, 'Employment Change q/q', 0),
+                ('gdpq', 'PIB trimestriel', '%', 1, 'Stats NZ', NZ + 'topics/gross-domestic-product', None, 'GDP q/q', 0),
+                ('gdpy', 'PIB sur 1 an', '%', 1, 'Stats NZ', NZ + 'topics/gross-domestic-product', None, '', 'gdpy'),
+                ('ret', 'Ventes au détail, 1 trimestre', '%', 1, 'Stats NZ', NZ + 'topics/retail-trade/', None, 'Retail Sales q/q', 0)]}
+    # calendrier : résultats récents
+    CN = {'US': 'USD', 'EU': 'EUR', 'GB': 'GBP', 'JP': 'JPY', 'CH': 'CHF', 'CA': 'CAD', 'AU': 'AUD', 'NZ': 'NZD'}
+    ev, n = [], 40 if old else 90
+    for k in range(0, n, 10):
+        a, b = TODAY - timedelta(days=n - k), TODAY - timedelta(days=n - k - 10) + timedelta(days=k + 10 >= n)
+        try:
+            ev += json.loads(get(f"https://biquote.io/api/calendar?from={a}T00:00:00Z&to={b}T00:00:00Z&countries={','.join(CN)}&type=indicator&limit=500", 40, 2))
+        except Exception as e:
+            print('  calendrier', a, repr(e))
+    seen = defaultdict(list)
+    for e in sorted(ev, key=lambda e: e['time']):
+        if e.get('actual') is not None and e.get('period'):
+            seen[CN[e['countryCode']], e['name']].append(e)
+
+    def one(c, x):
+        k, name, u, d, src, link, fn, cn, b = x
+        h, via = {t: v for t, v in (base.get(c, {}).get(b, []) if b else [])}, 'OCDE' if b else ''
+        for o in old.get(c, []):
+            if o['k'] == k:
+                h |= dict(o['h'])
+        if fn:
+            try:
+                z = fn()
+                if not z:
+                    raise ValueError('vide')
+                h, via = z, 'direct'
+            except Exception as e:
+                print('  ', c, k, 'lecture directe impossible :', repr(e)[:160])
+        q = any('Q' in t for t in h) or 'q/q' in cn
+        for e in seen.get((c, cn), []):
+            t = Q(e['period']) if q else e['period'][:7]
+            if via != 'direct' or t > max(h):
+                h[t] = e['actual']
+                if e.get('previous') is not None and via != 'direct':
+                    h.setdefault(back(t, 1), e['revisedPrevious'] if e.get('revisedPrevious') is not None else e['previous'])
+        h = sorted(h.items())[-37:]
+        return {'k': k, 'n': name, 'u': u, 'd': d, 's': src, 'l': link, 'h': [[t, round(v, 3)] for t, v in h]} if h else print('  ', c, k, 'AUCUNE DONNÉE')
+
+    out = {}
+    with cf.ThreadPoolExecutor(6) as ex:
+        for c, L in T.items():
+            out[c] = [r for r in ex.map(lambda x: one(c, x), L) if r]
+            print('  ', c, '; '.join(f"{r['k']} {r['h'][-1][0]} {r['h'][-1][1]} ({len(r['h'])})" for r in out[c]))
+    if sum(map(len, out.values())) < 45:
+        raise ValueError('trop peu de séries')
+    return {'source': 'instituts officiels', 'data': out}
+
+
 os.makedirs(OUT, exist_ok=True)
 status = {}
-TTL = dict(fx=170, season=170, rates=170, macro=170, cot=170, surp=170, us=110, vix=50, cal=50, odds=50)
-for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive, odds=odds).items():
+TTL = dict(fx=170, season=170, rates=170, macro=170, cot=170, surp=170, us=110, vix=50, cal=50, odds=50, eco=50)
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive, odds=odds, eco=eco).items():
     p = f'{OUT}/{name}.json'
     # passages rapprochés : on ne redemande une source que si sa dernière lecture est assez ancienne
     if TTL.get(name) and os.environ.get('GITHUB_EVENT_NAME') == 'schedule':
