@@ -20,7 +20,7 @@ const ORDER = ['EUR', 'GBP', 'AUD', 'NZD', 'USD', 'CAD', 'CHF', 'JPY'], pairOf =
 const PAIRS = G8.flatMap((a, i) => G8.slice(i + 1).map(b => pairOf(a, b).join(''))).sort();
 
 const PAGES = {VUE: 'Accueil', BC: 'Banques centrales', MACRO: 'Macro', COT: 'COT', CAL: 'Calendrier', NEWS: 'News', SAISON: 'Saisonnalité'};
-const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', nm: 'flash', nt: 'live', ntv: 0, nn: 60, uh: [], ct: 'next', ei: true, ec: '', news: [], D: {}};
+const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', nt: 'live', ntv: 0, nn: 60, uh: [], ct: 'next', ei: true, ec: '', news: [], D: {}};
 
 /* ---------- données ---------- */
 const json = async u => { const r = await fetch(u); if (!r.ok) throw Error(r.status); return r.json() };
@@ -135,16 +135,15 @@ function patchCal() { buildCal(); const c = $('#cal'); if (c) { const y = c.scro
 
 const dataNews = () => (S.ev || []).filter(o => o.a != null && o.t < Date.now() && o.t > Date.now() - 6048e5 && (o.hi || o.ff && o.f != null)).map(o => ({t: o.t, s: 'Data', data: 1, hi: o.hi, m: o.n, k: [o.c], o}));
 /* FinancialJuice : fil de headlines pour traders. Le widget officiel est instantané ; leur RSS (régénéré toutes les 5 min) alimente la liste, les filtres et l'alerte. Archive gardée seulement dans ce navigateur. */
-const FJ = {L: [], pas: 15e4, prochain: 0}; try { FJ.L = JSON.parse(localStorage.fj || '[]').filter(x => x.t > Date.now() - 6048e5); S.nm = localStorage.nm || 'flash' } catch (e) {}
-const FJX = /implied volat|volatility|correlation matrix|interest rate probab|currency strength|^\W*latility|expected move|heat ?map|need to know market|technical (levels|analysis)/i;
+const FJ = {L: [], pas: 15e4, prochain: 0}; try { FJ.L = JSON.parse(localStorage.fj || '[]').filter(x => x.t > Date.now() - 6048e5) } catch (e) {}
 async function loadFJ() {
   if (document.hidden || Date.now() < FJ.prochain) return; FJ.prochain = Date.now() + FJ.pas;
-  try { const x = new DOMParser().parseFromString(await (await fetch('https://www.financialjuice.com/feed.ashx?xy=rss')).text(), 'text/xml'), I = [...x.querySelectorAll('item')]; if (!I.length) throw 0; FJ.pas = 15e4; let n = 0;
-    for (const i of I) { const g = k => i.querySelector(k)?.textContent.trim() || '', m = g('title').replace(/^FinancialJuice:\s*/, '').replace(/\s+/g, ' ').trim(), id = 'fj' + g('guid'), t = Date.parse(g('pubDate')); if (!m || !t || FJX.test(m) || FJ.L.some(y => y.id === id)) continue; const u = g('link'); FJ.L.push({id, t, s: 'FinancialJuice', m, u: /^https:\/\/www\.financialjuice\.com\//.test(u) ? u : '', k: Object.keys(TAG).filter(k => TAG[k].test(m)), fj: 1}); n++ }
+  try { const x = new DOMParser().parseFromString(await (await fetch('https://www.financialjuice.com/feed.ashx?xy=rss')).text(), 'text/xml'), I = [...x.querySelectorAll('item')]; if (!I.length) throw 0; FJ.pas = 15e4; const maj = Date.parse(x.querySelector('channel > pubDate')?.textContent || ''); /* le flux est refait toutes les 5 min : on revient juste après */ if (maj) FJ.prochain = Math.max(Date.now() + 6e4, Math.min(Date.now() + 3e5, maj + 306e3)); let n = 0;
+    for (const i of I) { const g = k => i.querySelector(k)?.textContent.trim() || '', m = g('title').replace(/^FinancialJuice:\s*/, '').replace(/\s+/g, ' ').trim(), id = 'fj' + g('guid'), t = Date.parse(g('pubDate')); if (m.length < 12 || !t || FJ.L.some(y => y.id === id)) continue; const u = g('link'); FJ.L.push({id, t, s: 'FinancialJuice', m, u: /^https:\/\/www\.financialjuice\.com\//.test(u) ? u : '', k: Object.keys(TAG).filter(k => TAG[k].test(m)), fj: 1}); n++ }
     if (n) { FJ.L = FJ.L.sort((a, b) => b.t - a.t).slice(0, 2500); try { localStorage.fj = JSON.stringify(FJ.L) } catch (e) {} showNews() }
   } catch (e) { FJ.pas = Math.min(6e5, FJ.pas * 1.6); FJ.prochain = Date.now() + FJ.pas }
 }
-const flash = () => { const f = $('#fj'); if (f && !f.src) f.src = `https://feed.financialjuice.com/widgets/headlines.aspx?wtype=NEWS&mode=table&container=fj&width=100%25&height=${Math.max(320, f.parentNode.clientHeight - 8)}px&backC=121211&fontC=f2ede6&affurl=` };
+const flash = () => { const f = $('#fj'); if (f && !f.src) f.src = `https://feed.financialjuice.com/widgets/headlines.aspx?wtype=NEWS&mode=table&container=fj&width=100%25&height=${Math.max(170, f.parentNode.clientHeight - 6)}px&backC=121211&fontC=f2ede6&affurl=` };
 const liveNews = () => FJ.L.concat(!has('ilive') ? [] : (S.D.ilive.news || []).map(x => ({t: Date.parse(x[0]), s: 'investingLive', m: x[1], u: x[2], k: Object.keys(TAG).filter(k => TAG[k].test(x[1]))})));
 /* Un fil = des titres + un curseur par source. Une source bavarde remonte moins loin : on n'affiche que jusqu'à l'horizon où toutes sont chargées, sinon il y aurait des trous. */
 const fil = top => ({L: [], cur: {}, top, vide: 0, busy: false}), LIVE = {...fil(0), L: S.news}; let ARCH = null;
@@ -209,9 +208,11 @@ document.addEventListener('change', e => { if (e.target.id === 'seas') { S.sea =
 const haut = () => { const n = $('#nl'); if (n) n.scrollTop = 0 };
 const dtl = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) };
 const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['nuit', 'Cette nuit'], ['hier', 'Hier']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label></div>`;
-const newsPn = cls => { const M = tabs('nm', [['flash', 'Flash instantanés'], ['tout', 'Toutes les sources']], S.nm);
-  if (S.nm === 'flash') return pn(cls + ' flz', 'News en direct', '<span class="live">à la seconde</span>', M + '<div class="fj"><iframe id="fj" title="Flash FinancialJuice" scrolling="no"></iframe></div>', 'flash');
-  const grand = cls === 'plein'; return pn(cls, 'News en direct', newsSub(), M + (grand ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : '') + timeTabs() + newsTabs() + (grand ? `<div class="pad dim" style="font-size:13px">Sources : FinancialJuice, investingLive, ${Object.values(SRC).join(', ')} (comptes officiels vérifiés). « Résultat » : chiffre publié, repris du calendrier.</div>` : '') + `<div class="${grand ? '' : 'sc'}" id="nl">${newsList()}</div>`) };
+const fjBox = c => `<div class="fj ${c}"><iframe id="fj" title="Flash FinancialJuice en temps réel" scrolling="no"></iframe></div>`;
+const newsCtl = () => timeTabs() + newsTabs();
+/* accueil : flashs en haut, fil complet dessous. Le panneau n'est jamais recréé, sinon le widget se rechargerait. */
+const newsHome = () => pn('c5 home', 'News en direct', newsSub(), fjBox('mini') + `<div id="nctl">${newsCtl()}</div><div class="sc" id="nl">${newsList()}</div>`, 'news');
+const newsPage = () => pn('c5 flz', 'Flash', '<span class="live">à la seconde</span>', fjBox(''), 'flash') + pn('c7', 'Toutes les news', newsSub(), tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') + newsCtl() + `<div class="pad dim" style="font-size:13px">FinancialJuice, investingLive, ${Object.values(SRC).join(', ')} et les chiffres du calendrier (« Résultat »).</div><div id="nl">${newsList()}</div>`);
 const ugBox = () => `<section id="ug">${urgent()}</section>`;
 const newsTabs = () => tabs('nc', [['', 'Tout'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => `<span id="nst" class="live ${jet ? '' : 'off'}">${jet ? 'en direct, ' + hm(Date.now()) : 'reconnexion'}</span>`;
 
@@ -321,7 +322,7 @@ function pathDraw() {
 /* ---------- pages ---------- */
 const P = {
   VUE() {
-    return ugBox() + newsPn('c5 home')
+    return ugBox() + newsHome()
       + pn('c4 home', 'Calendrier', 'heure de ton appareil', `<div id="nx">${nextEv()}</div>${evTabs()}<div class="sc" id="cal">${evList()}${evNote}</div>`)
       + pn('c3 home', 'Sentiment du marché', 'CNN', '<div class="sc"><div id="fg"></div><div class="sub">VIX</div><div id="vx"></div><div class="tv" id="tvv" style="height:150px"></div><div class="pad dim" style="font-size:12.5px">Courbe TradingView : CFD calé sur les futures, donc souvent au-dessus du VIX officiel.</div><div id="s2"></div></div>', 'sent');
   },
@@ -347,7 +348,7 @@ const P = {
       + pn('c5', esc(N[S.cot] || S.cot), 'position nette, 3 ans', chart('g1', 300) + '<div class="pad dim"><p>Indice 100 = net le plus acheteur des 3 dernières années, 0 = le plus vendeur.</p><p>Contrats futures seuls, positions des non-commerciaux. « Sur 1 sem. » compare au dernier relevé vieux d\'au moins 6 jours.</p></div>');
   },
   CAL() { return pn('c8', 'Calendrier', '15 jours à venir, 7 jours passés', `<div id="nx">${nextEv()}</div><div class="fl">${evTabs()}${tabs('ei', [['1', 'Importantes'], ['0', 'Toutes']], S.ei ? '1' : '0')}</div>${tabs('ec', [['', 'Toutes devises'], ...CCY.map(c => [c, c])], S.ec, 1)}<div id="cal">${evList(1)}${evNote}</div>`) + pn('c4 haut', 'Sessions', 'heure de ton appareil', `<div id="ses">${sessions()}</div>`) + pn('', 'Réunions 2027', '', `<div class="sc"><table><thead><tr><th>Banque<th class="g">Dates de décision</thead>${CCY.map(c => `<tr><td><b class="am">${c}</b> ${BANK[c]}<td class="g w">${meets(c).map(d => `<span class="${d < today() ? 'dim' : ''}">${jm(d).slice(0, 5)}</span>`).join(' · ')}`).join('')}</table></div>`) },
-  NEWS() { return ugBox() + newsPn('plein') },
+  NEWS() { return ugBox() + newsPage() },
   SAISON() {
     if (!has('season')) return pn('', 'Saisonnalité', '', wait('season')); const a = S.sea.slice(0, 3), b = S.sea.slice(3), d = S.D.season, v = d.months.map((m, i) => [m, d.usd[b][i] / d.usd[a][i]]), B = MO.map(() => []);
     for (let i = 1; i < v.length; i++) B[+v[i][0].slice(5) - 1].push((v[i][1] / v[i - 1][1] - 1) * 100); const A = B.map(x => x.slice(-20)), M = A.map(x => x.reduce((s, y) => s + y, 0) / x.length), now = new Date().getMonth(); S.seaM = M.map((x, i) => [i, x]);
@@ -360,7 +361,7 @@ const local = z => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB
 function sessions() { const n = new Date(), H = n.getHours() + n.getMinutes() / 60; return SES.map(([c, z, o, e]) => { const l = local(z), sh = ((l.h - H) % 24 + 24) % 24, a = ((o - sh) % 24 + 24) % 24, w = e - o, on = !/S(at|un)/.test(l.weekday) && l.h >= o && l.h < e, seg = (x, y) => `<i class="${on ? 'on' : ''}" style="left:${x / 24 * 100}%;width:${y / 24 * 100}%"></i>`, hm = x => { x = (x % 24 + 24) % 24; return String(Math.floor(x + .001)).padStart(2, '0') + 'h' + String(Math.round((x % 1) * 60) % 60).padStart(2, '0') }; return `<div class="tl"><span>${c} ${hm(a)}–${hm(a + w)} ${on ? '· ouvert' : ''}</span>${a + w > 24 ? seg(a, 24 - a) + seg(0, a + w - 24) : seg(a, w)}<u style="left:${H / 24 * 100}%"></u></div>` }).join('') + '<div class="pad dim">Trait orange : maintenant. Horaires habituels, hors jours fériés.</div>' }
 function widget(sel, name, cfg) { const b = $(sel); if (!b || b.firstChild) return; b.innerHTML = '<div class="tradingview-widget-container" style="height:100%"><div class="tradingview-widget-container__widget" style="height:100%"></div></div>'; const s = document.createElement('script'); s.src = `https://s3.tradingview.com/external-embedding/embed-widget-${name}.js`; s.async = true; s.textContent = JSON.stringify(cfg); s.onerror = () => { b.innerHTML = '<div class="pad dim">TradingView ne se charge pas. Vérifie ton bloqueur de publicités.</div>' }; b.firstChild.append(s) }
 const AFTER = {
-  VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent(); react(); flash() },
+  VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent(); react(); flash(); if ($('#nctl') && document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); showNews() },
   NEWS() { react(); flash() },
   BC() { if (!has('rates')) return; pathDraw(); if (!S.bc) return; const r = S.D.rates.cb[S.bc]; draw('g1', [...r.hist, [today(), r.rate]], {time: 1, step: 1, d: 2, lab: t => t.slice(0, 4)}); if (S.bc === 'USD' && has('us')) draw('g2', S.D.us.rows.filter(x => x[2]).map(x => [x[0], x[2]]), {d: 2}) },
   MACRO() { if (!has('eco') || !has('macro')) return; const L = fiche(S.macC), x = L.find(y => y.k === S.mac) || L[0]; if (x.h.length > 3) draw('g1', x.h, {bars: /mois|trimestr|emploi/i.test(x.n) && !/chômage|10 ans/i.test(x.n), zero: /mois|trimestr|emploi/i.test(x.n) && !/chômage|10 ans/i.test(x.n), d: x.d}) },
@@ -378,7 +379,7 @@ addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PAG
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-p],[data-k],[data-y]'); if (!b) return; const d = b.dataset;
   if (d.p) return go(d.p);
-  if (e.target.closest('a[href]')) return; const k = d.k || d.y; if (k === 'nm') { try { localStorage.nm = d.v } catch (x) {} } if (k === 'uh') S.uh.push(d.v); else if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
+  if (e.target.closest('a[href]')) return; const k = d.k || d.y; if (k === 'uh') S.uh.push(d.v); else if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
   if (['nt', 'nf', 'nc'].includes(k)) { S.nn = 60; leFil().vide = 0 } render(); if (['nt', 'nf', 'nc'].includes(k)) haut(); suite(); if (k === 'bc' && d.y) scrollTo(0, 0); if (k === 'mac' && d.y && innerWidth < 1000) $('#g1')?.closest('.pn').scrollIntoView({block: 'start', behavior: 'smooth'}); if (k === 'macC' && d.y) $('#fic')?.scrollIntoView({block: 'start'});
 });
 
