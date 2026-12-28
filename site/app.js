@@ -159,7 +159,7 @@ function leFil() { const t = debut(); if (!t) return LIVE; if (!ARCH || ARCH.top
 const horizon = F => { const c = Object.values(F.cur).filter(Boolean).map(x => Date.parse(x)); return c.length ? Math.max(...c) : 0 };
 const picked = (F = LIVE) => { const h = horizon(F), z = F.top || Infinity, L = F.L.concat(dataNews(), liveNews()).filter(x => x.t >= h && x.t <= z && (x.data ? x.hi || !S.nf : !S.nf || keepNews(x))).sort((a, b) => b.t - a.t); classer(L); return S.nc ? L.filter(x => S.nc === '!' ? x.i === 2 : x.k.includes(S.nc)) : L };
 /* Importance d'un titre, calculée sur ses mots : 2 = rouge, 1 = orange, 0 = rien. r = effet probable sur l'appétit pour le risque, seulement quand le titre est sans ambiguïté. */
-const MOU = /^(commentary|opinion|analysis|explainer|how|why|what|who|when|where|here'?s|inside|photos?|the first images|after|from .+ to|(two|three|four|five|six|seven|\d+) \w+ (things|charts|ways|factors|stocks)|three factors|comment|pourquoi|ce que)\b|\?$|\bcharts?\b|stocks? (making|to)|morning juice|week ahead|need to know|market wrap|matrix|implied vol|expected move|live updates|en images|newsletter|\bcould now\b/i;
+const MOU = /^(commentary|opinion|analysis|explainer|how|why|what|who|when|where|here'?s|inside|photos?|the first images|after|from .+ to|(two|three|four|five|six|seven|\d+) \w+ (things|charts|ways|factors|stocks)|three factors|comment|pourquoi|ce que)\b|\?$|\bcharts?\b|stocks? (making|to)|morning (juice|kickstart)|session prep|fjelite|week ahead|need to know|market wrap|matrix|implied vol|expected move|live updates|en images|newsletter|\bcould now\b/i;
 const NIE = /\b(no|not|nobody|denies|denied|deny|rejects?|rejected|refuses?|without|collapses?|violat\w+|breach\w*|unlikely|doubts?|won't|didn.?t|doesn.?t|isn.?t|rules? out|ends? (the )?(ceasefire|truce)|pas|aucun)\b/i;
 const PAIX = /\b(ceasefire|truce|peace|trade) (deal|agreement|accord|pact|agreed|reached|begins|takes effect|signed)\b|\bagree(s|d)? (to|on) (a |an |the )?([\w-]+ ){0,3}(ceasefire|truce|deal|peace)\b|\b(pauses?|suspends?|lifts?|delays?|scraps?|removes?|cuts?|lowers?) ([\w'’.%-]+ ){0,5}(tariffs?|sanctions)\b|\bde-?escalat\w+|\breopens? ([\w'’-]+ ){0,4}(strait|hormuz|canal)\b|accord de paix|cessez-le-feu conclu/i;
 const ACTE = {diplo: /\b(severs?|severed|cuts?( off)?|breaks?( off)?|suspends?|rompt|rompent) ([\w'’-]+ ){0,3}(ties|relations)\b|expels? ([\w'’-]+ ){0,4}(ambassador|diplomats?)/i,
@@ -181,7 +181,7 @@ function noter(x) {
   else if (acte === 'krach' && !non) { o.n = 2; o.r = 'off'; o.a = acte }
   if (BANQ.test(m) && DECID.test(m) && !PEUTETRE.test(m) || INTERV.test(m) && !non || OPEP.test(m) && !/could|may|might|likely|expected|sources|poll/i.test(m) || CHIF.test(m) && GROS.test(m) && ZN.test(m) && !PAYS.test(m)) o.n = 2;
   else if (CHEF.test(m) && (x.fj || x.s === 'investingLive')) o.n = Math.max(o.n, MONET.test(m) ? 2 : 1);
-  else if (!o.n && (x.k.length || CHIF.test(m) || BANQ.test(m) || /\b(entity list|1260h)\b/i.test(m) || x.ur && (KW.test(m) || GEO.test(m)))) o.n = 1;
+  else if (!o.n && (x.k.length || CHIF.test(m) || BANQ.test(m) || /\b(entity list|1260h)\b/i.test(m) || x.fj && lieu && /\b(peace|talks|negotiat\w+|spoke with)\b/i.test(m) || /\b(trump|warsh|lagarde|ueda)\b/i.test(m) && /press conference|address the nation|to speak at/i.test(m) || x.ur && (KW.test(m) || GEO.test(m)))) o.n = 1;
   return o;
 }
 /* le même événement repris par dix rédactions ne donne qu'une ligne rouge : les reprises passent en orange (3 h pour les flashs, 12 h pour les articles) */
