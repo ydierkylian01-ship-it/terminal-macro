@@ -411,8 +411,19 @@ def odds():
 
 os.makedirs(OUT, exist_ok=True)
 status = {}
+TTL = dict(fx=170, season=170, rates=170, macro=170, cot=170, surp=170, us=110, vix=50, cal=50, odds=50)
 for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive, odds=odds).items():
     p = f'{OUT}/{name}.json'
+    # passages rapprochés : on ne redemande une source que si sa dernière lecture est assez ancienne
+    if TTL.get(name) and os.environ.get('GITHUB_EVENT_NAME') == 'schedule':
+        try:
+            d = json.loads(get(f'{SITE}/data/{name}.json?x={int(time.time())}', 30, 1))
+            if datetime.now(timezone.utc) - datetime.fromisoformat(d['at'].replace('Z', '+00:00')) < timedelta(minutes=TTL[name]):
+                json.dump(d, open(p, 'w'), separators=(',', ':'), ensure_ascii=False)
+                status[name] = 'ok'
+                continue
+        except Exception:
+            pass
     try:
         d = fn() | {'at': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}
         status[name] = 'ok'

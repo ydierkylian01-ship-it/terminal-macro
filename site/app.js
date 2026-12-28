@@ -20,12 +20,13 @@ const ORDER = ['EUR', 'GBP', 'AUD', 'NZD', 'USD', 'CAD', 'CHF', 'JPY'], pairOf =
 const PAIRS = G8.flatMap((a, i) => G8.slice(i + 1).map(b => pairOf(a, b).join(''))).sort();
 
 const PAGES = {VUE: 'Accueil', BC: 'Banques centrales', MACRO: 'Macro', COT: 'COT', CAL: 'Calendrier', NEWS: 'News', SAISON: 'Saisonnalité'};
-const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', ct: 'next', ei: true, ec: '', news: [], D: {}};
+const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', uh: [], ct: 'next', ei: true, ec: '', news: [], D: {}};
 
 /* ---------- données ---------- */
 const json = async u => { const r = await fetch(u); if (!r.ok) throw Error(r.status); return r.json() };
 async function loadAll() {
-  await Promise.all(['fx', 'season', 'rates', 'macro', 'cot', 'cal', 'us', 'vix', 'surp', 'ilive', 'odds', 'status'].map(async n => { try { S.D[n] = await json(`data/${n}.json?v=${Math.floor(Date.now() / 3e5)}`) } catch (e) { S.D[n] ??= {err: 1} } }));
+  try { S.D.status = await json(`data/status.json?v=${Date.now()}`) } catch (e) { S.D.status ??= {err: 1} } const key = encodeURIComponent(S.D.status.at || Math.floor(Date.now() / 3e5));
+  await Promise.all(['fx', 'season', 'rates', 'macro', 'cot', 'cal', 'us', 'vix', 'surp', 'ilive', 'odds'].map(async n => { try { S.D[n] = await json(`data/${n}.json?v=${key}`) } catch (e) { S.D[n] ??= {err: 1} } }));
   buildCal(); render(); foot();
 }
 const has = n => S.D[n] && !S.D[n].err;
@@ -130,9 +131,36 @@ function patchCal() { buildCal(); const c = $('#cal'); if (c) { const y = c.scro
 
 const dataNews = () => (S.ev || []).filter(o => o.a != null && o.t < Date.now() && o.t > Date.now() - 6048e5 && (o.hi || o.ff && o.f != null)).map(o => ({t: o.t, s: 'Data', data: 1, hi: o.hi, m: o.n, k: [o.c], o}));
 const liveNews = () => has('ilive') ? (S.D.ilive.news || []).map(x => ({t: Date.parse(x[0]), s: 'investingLive', m: x[1], u: x[2], k: Object.keys(TAG).filter(k => TAG[k].test(x[1]))})) : [];
-const picked = () => S.news.concat(dataNews(), liveNews()).sort((a, b) => b.t - a.t).filter(x => x.data ? (x.hi || !S.nf) && (!S.nc || x.k.includes(S.nc)) : (!S.nf || x.k.length || KW.test(x.m) && !SOFT.test(x.m)) && (!S.nc || x.k.includes(S.nc)));
+const picked = () => S.news.concat(dataNews(), liveNews()).sort((a, b) => b.t - a.t).filter(x => x.data ? (x.hi || !S.nf) && (!S.nc || x.k.includes(S.nc)) : (!S.nf || keepNews(x)) && (!S.nc || x.k.includes(S.nc)));
+/* Dernière minute : un même pays cité par au moins 5 rédactions en 45 minutes, sur un sujet grave */
+const LIEU = {'Cuba': /\bcuban?s?\b|havana|la havane/i, 'Iran': /\biran(ian)?s?\b|tehran|téhéran/i, 'Israël': /\bisraeli?s?\b|israël|\bgaza\b|\bhamas\b/i, 'Russie': /\brussian?s?\b|russie|moscow|kremlin|putin/i, 'Ukraine': /ukrain|\bkyiv\b/i, 'Chine': /\bchin(a|ese|e)\b|beijing|pékin/i, 'Taïwan': /taiwan|taïwan/i, 'Corée du Nord': /north korea|pyongyang|corée du nord/i, 'Corée du Sud': /south korea|seoul|corée du sud/i, 'Venezuela': /venezuela|caracas/i, 'Liban': /lebanon|lebanese|hezbollah|\bliban\b/i, 'Syrie': /\bsyria|syrie|damascus/i, 'Irak': /\biraqi?\b|\birak\b/i, 'Yémen': /yemen|houthi|yémen/i, 'Arabie saoudite': /\bsaudi|arabie saoudite/i, 'Pakistan': /pakistan/i, 'Inde': /\bindian?\b|\binde\b/i, 'Japon': /\bjapan|\bjapon|tokyo/i, 'Mexique': /mexic|mexique/i, 'Canada': /\bcanad/i, 'Groenland': /greenland|groenland/i, 'Panama': /panama/i, 'Turquie': /turkey|turkish|turquie|türkiye/i, 'Pologne': /\bpoland|\bpolish|pologne/i, 'Europe': /\beuropean union\b|\beu\b|union européenne/i};
+const GRAVE = /\b(strikes?|struck|airstrikes?|attack(s|ed)?|invasion|invades?|missiles?|war|coup|troops|explosions?|nuclear|blockade|ceasefire|tariffs?|martial law|assassinat\w+|earthquake|tsunami|frappes?|attaques?|guerre|cessez-le-feu|séisme|droits de douane)\b/i;
+const propre = t => t.replace(/^[^\p{L}\d«"“'‘]+/u, '').replace(/^(breaking|urgent|live|just in|exclusive|live updates|this is a breaking news story|en direct)\s*[-:–.]\s*/i, '').replace(/^(\S+ en direct|en direct)\s*:\s*/i, '');
+function alertes() {
+  const lim = Date.now() - 432e5, N = S.news.concat(liveNews()).filter(x => x.t > lim && !SPORT.test(x.m)), out = [];
+  for (const [n, re] of Object.entries(LIEU)) {
+    const A = N.filter(x => re.test(x.m)).sort((a, b) => a.t - b.t), C = A.filter(x => GRAVE.test(x.m)); let i = C.findIndex(x => new Set(C.filter(y => y.t >= x.t && y.t < x.t + 27e5).map(y => y.s)).size >= 5); if (i < 0) continue;
+    const t = C[i].t, L = A.filter(x => x.t >= t), fr = C.find(x => x.s === 'France 24' && x.t < t + 27e5); out.push({id: n + Math.floor(t / 36e5), n, t, L, h: fr || C[i], src: new Set(L.map(x => x.s)).size});
+  }
+  /* deux pays cités par les mêmes titres = une seule alerte */
+  return out.sort((a, b) => b.L.length - a.L.length).filter((a, i, l) => !l.slice(0, i).some(b => a.L.filter(x => b.L.includes(x)).length > a.L.length * .5)).filter(a => !S.uh.includes(a.id)).sort((a, b) => b.t - a.t).slice(0, 2);
+}
+const hm = t => new Date(t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'}), lien = (x, h) => x.u ? `<a href="${esc(x.u)}" target="_blank" rel="noopener">${h}</a>` : h;
+function urgent() {
+  return alertes().map(a => { const U = a.L.filter(x => x !== a.h).sort((x, y) => y.t - x.t).slice(0, 3), z = Math.max(...a.L.map(x => x.t)); return `<article><div class="ugh"><b>${Date.now() - a.t < 216e5 ? 'Dernière minute' : 'À la une'}</b><span>${a.n} · ${hm(a.t)} · mis à jour ${hm(z)}</span><button data-k="uh" data-v="${esc(a.id)}" aria-label="Fermer l'alerte">×</button></div><h2>${lien(a.h, esc(propre(a.h.m)))}</h2><ul>${U.map(x => `<li><span class="num">${hm(x.t)}</span> ${lien(x, esc(propre(x.m)))} <small>${x.s}</small></li>`).join('')}</ul><div class="rx" data-t="${a.t}">${rxHTML(a.t)}</div><small class="dim">${a.L.length} titres, ${a.src} rédactions. Marchés : de 10 min avant la première news à 1 h après, prix Hyperliquid.</small></article>` }).join('');
+}
+/* réaction des marchés autour de la première news */
+const RX = {}, RXM = [['xyz:CL', 'Pétrole', 2, ' $'], ['xyz:SP500', 'S&P 500', 0, ' pts'], ['xyz:XYZ100', 'Nasdaq', 0, ' pts'], ['xyz:GOLD', 'Or', 1, ' $'], ['xyz:EUR', 'EUR/USD', 4, '']];
+function rxHTML(t) {
+  const R = RX[t]?.d; if (!R) return ''; const a = t - 6e5, b = t + 36e5; return R.map(([n, d, u, K]) => { if (K.length < 3) return ''; const V = K.map(x => x[1]), lo = Math.min(...V), hi = Math.max(...V), X = v => (v - a) / (b - a) * 150, Y = v => 4 + 40 * (hi - v) / (hi - lo || 1), c = V[V.length - 1] - V[0], k = Math.abs(c) < 10 ** -d / 2 ? 'dim' : cl(c); return `<div><p><b>${n}</b><span class="num ${k}">${sg(c, d)}${u}</span></p><svg viewBox="0 0 150 48" preserveAspectRatio="none" role="img" aria-label="${n} après la news"><path d="M0 ${Y(V[0])}H150" stroke="#5a5048" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/><path d="M${X(t)} 0V48" stroke="#5aa2ff" vector-effect="non-scaling-stroke"/><path d="M${K.map(x => `${X(x[0]).toFixed(1)} ${Y(x[1]).toFixed(1)}`).join('L')}" fill="none" stroke="var(--${k === 'dim' ? 'dim' : k})" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg></div>` }).join('');
+}
+function react() {
+  document.querySelectorAll('.rx[data-t]').forEach(async e => { const t = +e.dataset.t, c = RX[t] ??= {}; if (c.busy || c.at && (c.at > t + 372e4 || Date.now() - c.at < 5e4)) return; c.busy = 1; const end = Math.min(Date.now(), t + 36e5);
+    try { c.d = await Promise.all(RXM.map(async ([coin, n, d, u]) => { const q = await fetch('https://api.hyperliquid.xyz/info', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({type: 'candleSnapshot', req: {coin, interval: '1m', startTime: t - 6e5, endTime: end}})}); return [n, d, u, (await q.json()).map(x => [x.t, +x.c])] })); c.at = Date.now(); document.querySelectorAll(`.rx[data-t="${t}"]`).forEach(x => x.innerHTML = rxHTML(t)) } catch (x) { c.at = Date.now() } c.busy = 0 });
+}
 function newsList(n) { const l = picked().slice(0, n), now = Date.now(); return l.length ? l.map(x => x.data ? `<div class="nw dt ${now - x.t < 9e5 ? 'new' : ''}"><small><span class="num">${now - x.t > 72e6 ? new Date(x.t).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit'}) + ' ' : ''}${evTime(x.o)}</span><b>Résultat</b><em>${x.k[0]}</em></small>${esc(x.m)} : <b class="num am">${val(x.o, x.o.a)}</b> <span class="dim">${x.o.f != null ? `attendu${x.o.src === 'flux' ? '*' : ''} ${val(x.o, x.o.f)}, ` : ''}précédent ${val(x.o, x.o.p)}${verdict(x.o) ? ' · ' + verdict(x.o).replace(/<[^>]+>/g, '') : ''}</span></div>` : `<${x.u ? 'a' : 'div'} class="nw ${now - x.t < 9e5 ? 'new' : ''} ${x.pop ? 'pop' : ''}"${x.u ? ` target="_blank" rel="noopener" href="${esc(x.u)}"` : ''}><small><span class="num">${now - x.t > 72e6 ? new Date(x.t).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit'}) + ' ' : ''}${new Date(x.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}</span>${x.s}${x.k.map(k => `<em>${k}</em>`).join('')}</small>${esc(x.m)}${x.u ? '</a>' : '</div>'}`).join('') : `<div class="pad dim">${S.ne ? 'Fil de news indisponible pour le moment.' : S.news.length ? 'Aucune news récente sur ce filtre.' : 'Chargement…'}</div>` }
-const newsTabs = () => tabs('nc', [['', 'Tout'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => `<span id="nst" class="live ${jet ? '' : 'off'}">${jet ? 'en direct' : 'reconnexion'}</span>`;
+const ugBox = () => `<section id="ug">${urgent()}</section>`;
+const newsTabs = () => tabs('nc', [['', 'Tout'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => `<span id="nst" class="live ${jet ? '' : 'off'}">${jet ? 'en direct, ' + hm(Date.now()) : 'reconnexion'}</span>`;
 
 /* ---------- courbes ---------- */
 let plots = [];
@@ -240,7 +268,7 @@ function pathDraw() {
 /* ---------- pages ---------- */
 const P = {
   VUE() {
-    return pn('c5 home', 'News en direct', newsSub(), newsTabs() + `<div class="sc" id="nl">${newsList(60)}</div>`)
+    return ugBox() + pn('c5 home', 'News en direct', newsSub(), newsTabs() + `<div class="sc" id="nl">${newsList(60)}</div>`)
       + pn('c4 home', 'Calendrier', 'heure de ton appareil', `<div id="nx">${nextEv()}</div>${evTabs()}<div class="sc" id="cal">${evList()}${evNote}</div>`)
       + pn('c3 home', 'Sentiment du marché', 'Fear & Greed', '<div class="sc"><div id="fg"></div><div class="sub">VIX</div><div id="vx"></div><div class="tv" id="tvv" style="height:150px"></div><div class="pad dim" style="font-size:12.5px">Courbe TradingView : CFD calé sur les futures, donc souvent au-dessus du VIX officiel.</div><div id="s2"></div></div>', 'sent');
   },
@@ -263,7 +291,7 @@ const P = {
       + pn('c5', esc(N[S.cot] || S.cot), 'position nette, 3 ans', chart('g1', 300) + '<div class="pad dim"><p>Indice 100 = net le plus acheteur des 3 dernières années, 0 = le plus vendeur.</p><p>Contrats futures seuls, positions des non-commerciaux. « Sur 1 sem. » compare au dernier relevé vieux d\'au moins 6 jours.</p></div>');
   },
   CAL() { return pn('c8', 'Calendrier', '15 jours à venir, 7 jours passés', `<div id="nx">${nextEv()}</div><div class="fl">${evTabs()}${tabs('ei', [['1', 'Importantes'], ['0', 'Toutes']], S.ei ? '1' : '0')}</div>${tabs('ec', [['', 'Toutes devises'], ...CCY.map(c => [c, c])], S.ec, 1)}<div id="cal">${evList(1)}${evNote}</div>`) + pn('c4', 'Sessions', 'heure de ton appareil', `<div id="ses">${sessions()}</div>`) + pn('', 'Réunions 2027', '', `<div class="sc"><table><thead><tr><th>Banque<th class="g">Dates de décision</thead>${CCY.map(c => `<tr><td><b class="am">${c}</b> ${BANK[c]}<td class="g w">${meets(c).map(d => `<span class="${d < today() ? 'dim' : ''}">${jm(d).slice(0, 5)}</span>`).join(' · ')}`).join('')}</table></div>`) },
-  NEWS() { return pn('', 'News en direct', newsSub(), tabs('nf', [['1', 'Marchés et macro'], ['0', 'Toutes les news']], S.nf ? '1' : '0') + newsTabs() + `<div class="pad dim" style="font-size:13px">Sources : ${Object.values(SRC).join(', ')} (comptes officiels vérifiés) et investingLive. « Résultat » : chiffre publié, repris du calendrier.</div><div id="nl">${newsList(120)}</div>`) },
+  NEWS() { return ugBox() + pn('', 'News en direct', newsSub(), tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Toutes les news']], S.nf ? '1' : '0') + newsTabs() + `<div class="pad dim" style="font-size:13px">Sources : ${Object.values(SRC).join(', ')} (comptes officiels vérifiés) et investingLive. « Résultat » : chiffre publié, repris du calendrier.</div><div id="nl">${newsList(120)}</div>`) },
   SAISON() {
     if (!has('season')) return pn('', 'Saisonnalité', '', wait('season')); const a = S.sea.slice(0, 3), b = S.sea.slice(3), d = S.D.season, v = d.months.map((m, i) => [m, d.usd[b][i] / d.usd[a][i]]), B = MO.map(() => []);
     for (let i = 1; i < v.length; i++) B[+v[i][0].slice(5) - 1].push((v[i][1] / v[i - 1][1] - 1) * 100); const A = B.map(x => x.slice(-20)), M = A.map(x => x.reduce((s, y) => s + y, 0) / x.length), now = new Date().getMonth(); S.seaM = M.map((x, i) => [i, x]);
@@ -276,7 +304,8 @@ const local = z => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB
 function sessions() { const n = new Date(), H = n.getHours() + n.getMinutes() / 60; return SES.map(([c, z, o, e]) => { const l = local(z), sh = ((l.h - H) % 24 + 24) % 24, a = ((o - sh) % 24 + 24) % 24, w = e - o, on = !/S(at|un)/.test(l.weekday) && l.h >= o && l.h < e, seg = (x, y) => `<i class="${on ? 'on' : ''}" style="left:${x / 24 * 100}%;width:${y / 24 * 100}%"></i>`, hm = x => { x = (x % 24 + 24) % 24; return String(Math.floor(x + .001)).padStart(2, '0') + 'h' + String(Math.round((x % 1) * 60) % 60).padStart(2, '0') }; return `<div class="tl"><span>${c} ${hm(a)}–${hm(a + w)} ${on ? '· ouvert' : ''}</span>${a + w > 24 ? seg(a, 24 - a) + seg(0, a + w - 24) : seg(a, w)}<u style="left:${H / 24 * 100}%"></u></div>` }).join('') + '<div class="pad dim">Trait orange : maintenant. Horaires habituels, hors jours fériés.</div>' }
 function widget(sel, name, cfg) { const b = $(sel); if (!b || b.firstChild) return; b.innerHTML = '<div class="tradingview-widget-container" style="height:100%"><div class="tradingview-widget-container__widget" style="height:100%"></div></div>'; const s = document.createElement('script'); s.src = `https://s3.tradingview.com/external-embedding/embed-widget-${name}.js`; s.async = true; s.textContent = JSON.stringify(cfg); s.onerror = () => { b.innerHTML = '<div class="pad dim">TradingView ne se charge pas. Vérifie ton bloqueur de publicités.</div>' }; b.firstChild.append(s) }
 const AFTER = {
-  VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent() },
+  VUE() { widget('#tvv', 'mini-symbol-overview', {symbol: 'CAPITALCOM:VIX', width: '100%', height: '100%', locale: 'fr', dateRange: '1M', colorTheme: 'dark', isTransparent: true, autosize: true}); patchSent(); react() },
+  NEWS() { react() },
   BC() { if (!has('rates')) return; pathDraw(); if (!S.bc) return; const r = S.D.rates.cb[S.bc]; draw('g1', [...r.hist, [today(), r.rate]], {time: 1, step: 1, d: 2, lab: t => t.slice(0, 4)}); if (S.bc === 'USD' && has('us')) draw('g2', S.D.us.rows.filter(x => x[2]).map(x => [x[0], x[2]]), {d: 2}) },
   MACRO() { if (has('macro')) { const a = mac(S.macC, S.mac) || []; if (a.length > 1) draw('g1', a, {bars: S.mac.startsWith('gdp'), zero: S.mac.startsWith('gdp'), d: S.mac === 'y10' ? 2 : 1}) } },
   COT() { if (has('cot')) draw('g1', S.D.cot.data[S.cot].map(x => [x[0], x[1] - x[2]]), {bars: 1, zero: 1, d: 0, time: 1}) },
@@ -293,7 +322,7 @@ addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PAG
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-p],[data-k],[data-y]'); if (!b) return; const d = b.dataset;
   if (d.p) return go(d.p);
-  const k = d.k || d.y; if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
+  const k = d.k || d.y; if (k === 'uh') S.uh.push(d.v); else if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
   render(); if (k === 'bc' && d.y) scrollTo(0, 0);
 });
 
@@ -310,40 +339,52 @@ $('#cmd').onsubmit = e => {
 addEventListener('keydown', e => { if (!/INPUT|SELECT/.test(document.activeElement.tagName) && /^[a-z0-9]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) $('#q').focus() });
 
 /* ---------- news ---------- */
-const SRC = {'reuters.com': 'Reuters', 'cnbc.com': 'CNBC', 'bloomberg.com': 'Bloomberg', 'marketwatch.com': 'MarketWatch', 'financialtimes.com': 'FT', 'wsj.com': 'WSJ', 'apnews.com': 'AP', 'asia.nikkei.com': 'Nikkei', 'ecb.europa.eu': 'BCE', 'federalreserve.gov': 'Fed'}, DID = {};
+const SRC = {'reuters.com': 'Reuters', 'cnbc.com': 'CNBC', 'bloomberg.com': 'Bloomberg', 'marketwatch.com': 'MarketWatch', 'financialtimes.com': 'FT', 'wsj.com': 'WSJ', 'apnews.com': 'AP', 'asia.nikkei.com': 'Nikkei', 'france24.com': 'France 24', 'nytimes.com': 'NYT', 'cnn.com': 'CNN', 'nbcnews.com': 'NBC', 'ecb.europa.eu': 'BCE', 'federalreserve.gov': 'Fed'}, DID = {};
 const ECO = '(economy|inflation|gdp|jobs|jobless|unemployment|rates?|bonds?|yields?|tariffs?|trade|exports?|retail sales|budget|consumer|manufacturing|factory|housing|stocks)';
 const TAG = {USD: new RegExp(`\\bfed(eral reserve)?\\b|\\bfomc\\b|\\bwarsh\\b|treasur(y|ies) yield|\\bdollar\\b|payrolls|wall street|\\bdow\\b|s&p 500|nasdaq|\\b(U\\.S\\.|US|American|America's) ${ECO}\\b`, 'i'),
   EUR: new RegExp(`\\becb\\b|euro ?zone|euro area|\\beuro\\b|lagarde|bundesbank|\\b(german|germany's|french|france's|italian|spanish) ${ECO}\\b`, 'i'), GBP: new RegExp(`\\bboe\\b|bank of england|sterling|\\bgilts?\\b|\\b(uk|uk's|british|britain's) ${ECO}\\b`, 'i'),
   JPY: new RegExp(`\\bboj\\b|bank of japan|\\byen\\b|\\bueda\\b|nikkei (225|share|stock|average)|\\b(japan|japan's|japanese|tokyo) ${ECO}\\b`, 'i'), CHF: new RegExp(`\\bsnb\\b|swiss (franc|national)|\\b(swiss|switzerland's) ${ECO}\\b`, 'i'), CAD: new RegExp(`bank of canada|\\bloonie\\b|macklem|\\b(canada|canada's|canadian) (dollar|${ECO})\\b`, 'i'),
-  AUD: new RegExp(`\\brba\\b|reserve bank of australia|\\b(australia|australia's|australian) (dollar|${ECO})\\b`, 'i'), NZD: new RegExp(`\\brbnz\\b|\\bnew zealand('s)? (dollar|${ECO})\\b`, 'i'), Or: /\bgold( price|,|\s(and|falls|rises|hits|slips|gains|climbs|jumps|steadies|surges|drops|eases|holds|extends|rally)|$)|\bbullion\b/i, Pétrole: /\boil\b|\bopec\b|\bcrude\b|hormuz|\bbrent\b/i};
-const KW = /\b(central banks?|interest rates?|rate (cut|hike)s?|inflation|cpi|pce|unemployment|jobless|gdp|econom(y|ic|ies)|recession|tariffs?|trade (deal|truce|war|talks)|stocks?|bonds?|bond yields?|markets?|bitcoin|currenc(y|ies)|sanctions?|ceasefire|geopolitic\w*)\b/i;
+  AUD: new RegExp(`\\brba\\b|reserve bank of australia|\\b(australia|australia's|australian) (dollar|${ECO})\\b`, 'i'), NZD: new RegExp(`\\brbnz\\b|\\bnew zealand('s)? (dollar|${ECO})\\b`, 'i'), Or: /\bgold( price|,|\s(and|falls|rises|hits|slips|gains|climbs|jumps|steadies|surges|drops|eases|holds|extends|rally)|$)|\bbullion\b/i, Pétrole: /\boil\b|\bopec\b|\bcrude\b|hormuz|\bbrent\b|\bpétrole\b/i};
+const KW = /\b(central banks?|interest rates?|rate (cut|hike)s?|inflation|cpi|pce|unemployment|jobless|gdp|econom(y|ic|ies)|recession|tariffs?|trade (deal|truce|war|talks)|stocks?|shares|equit(y|ies)|bourses?|bonds?|bond yields?|markets?|bitcoin|currenc(y|ies)|industrial output|export (ban|curb|control)s?|chip (curb|ban|export)s?|sanctions?|ceasefire|geopolitic\w*|banques? centrales?|taux|march[ée]s financiers|droits de douane)\b|économi/i;
+/* géopolitique et décisions de Washington : ça bouge les marchés même sans mot d'économie */
+const GEO = /\b(air ?strikes?|precision strikes?|strikes? (on|against|cuba|iran)|(us|u\.s\.|israeli|russian|ukrainian|iranian|chinese) (military )?(strikes?|attacks?)|military|missiles?|drones?|troops|warships?|navy|naval|invasion|invades?|war|wartime|coup|nuclear|blockade|truce|nato|pentagon|kremlin|putin|zelensk\w+|hegseth|rubio|houthis?|hezbollah|hamas|taiwan|state of emergency|martial law|earthquake|tsunami|frappes?|guerre|militaires?|armée|cessez-le-feu|nucléaire|otan|trump|white house|maison blanche|truth social)\b/i;
+const SPORT = /\b(nba|nfl|nhl|mlb|ncaa|premier league|champions league|cricket|touchdowns?|quarterback|coach(es)?|playoffs?|bowl|olympics?|tennis|football|soccer|roundup|concussion)\b/i;
+const keepNews = x => x.k.length > 0 || (KW.test(x.m) || GEO.test(x.m)) && !SOFT.test(x.m) && !SPORT.test(x.m);
 const SOFT = /podcast|prop trad|brokers?\b|swing traders|playbook|job market|housing tips|stock picks?|best stocks|stocks? to buy|why i.?m|say?s? career|retail stock|beauty|joshing|josh brown|cramer/i;
-const tidy = t => t.replace(/https?:\/\/\S+|\b[\w.-]+\.(ly|rs|cx|fu|al|com|co|gg)\/\S*/gi, '').replace(/\s+/g, ' ').trim().replace(/\s*((read|hear|see|watch) more[^.]*|more( here)?:|:)$/i, '').trim();
+const tidy = t => t.replace(/https?:\/\/\S+|\b[\w.-]+\.(ly|rs|cx|fu|al|com|co|gg|bg|ms|news|it|st|fr)\/\S*/gi, '').replace(/\s*(📷|📸|🎨|🎥|📌).*$/u, '').replace(/\s+/g, ' ').trim().replace(/\s*((read|hear|see|watch) more[^.]*|more( here)?:|:)$/i, '').trim();
 function addPost(h, key, rec, embed, pop) {
   const e = rec.embed?.external || embed?.external, u = e?.uri || (rec.facets || []).flatMap(x => x.features || []).map(x => x.uri).find(x => /^https:\/\/(?!bsky\.)/.test(x || '')) || '', m = tidy(e?.title || '') || tidy(rec.text || ''), id = h + '/' + key; if (!m || S.news.some(x => x.id === id || x.m === m)) return false;
   S.news.push({id, t: Math.min(Date.now(), +new Date(rec.createdAt)), s: SRC[h], m, pop, k: Object.keys(TAG).filter(k => TAG[k].test(m)), u: /^https:\/\//.test(u) ? u : ''}); return true;
 }
-function showNews() { S.news.sort((a, b) => b.t - a.t); S.news.length = Math.min(S.news.length, 500); const n = $('#nl'); if (n) { const y = n.scrollTop; n.innerHTML = newsList(S.page === 'NEWS' ? 120 : 60); n.scrollTop = y } S.news.forEach(x => x.pop = 0) }
+function showNews() { S.news.sort((a, b) => b.t - a.t); S.news.length = Math.min(S.news.length, 1200); const g = $('#ug'); if (g) { g.innerHTML = urgent(); react() } const n = $('#nl'); if (n) { const y = n.scrollTop; n.innerHTML = newsList(S.page === 'NEWS' ? 120 : 60); n.scrollTop = y } S.news.forEach(x => x.pop = 0) }
 async function loadNews() {
   const r = await Promise.allSettled(Object.keys(SRC).map(h => json(`https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${h}&limit=50&filter=posts_no_replies`).then(j => j.feed.filter(x => !x.reason).forEach(({post: o}) => { DID[o.author.did] = h; addPost(h, o.uri.split('/').pop(), o.record, o.embed) }))));
-  S.ne = !S.news.length && r.every(x => x.status === 'rejected'); showNews(); if (!js) jetstream();
+  S.ne = !S.news.length && r.every(x => x.status === 'rejected'); showNews(); if (!js) jetstream(); react();
 }
 /* flux Bluesky : les titres arrivent à la seconde où les rédactions les publient */
 let js, jet = false, jt = 2000;
 function jetstream() {
   const ids = Object.keys(DID); if (!ids.length) return; js = new WebSocket('wss://jetstream2.us-east.bsky.network/subscribe?wantedCollections=app.bsky.feed.post&' + ids.map(d => 'wantedDids=' + encodeURIComponent(d)).join('&'));
-  const st = v => { jet = v; const n = $('#nst'); if (n) { n.className = 'live ' + (v ? '' : 'off'); n.textContent = v ? 'en direct' : 'reconnexion' } };
-  js.onopen = () => { jt = 2000; st(true) }; js.onclose = () => { st(false); setTimeout(jetstream, jt); jt = Math.min(6e4, jt * 2) }; js.onerror = () => js.close();
+  const st = v => { jet = v; const n = $('#nst'); if (n) { n.className = 'live ' + (v ? '' : 'off'); n.textContent = v ? 'en direct, ' + hm(Date.now()) : 'reconnexion' } };
+  js.onopen = () => { jt = 2000; st(true) }; const me = js; js.onclose = () => { if (js !== me) return; st(false); setTimeout(jetstream, jt); jt = Math.min(6e4, jt * 2) }; js.onerror = () => me.close();
   js.onmessage = e => { let m; try { m = JSON.parse(e.data) } catch (x) { return } const c = m.commit; if (c?.operation !== 'create' || c.record?.reply || !DID[m.did]) return; if (addPost(DID[m.did], c.rkey, c.record, null, 1)) showNews() };
 }
 
 /* ---------- horloge ---------- */
 function clock() {
   $('#clk').innerHTML = SES.slice().reverse().map(([c, z, o, e]) => { const l = local(z), on = !/S(at|un)/.test(l.weekday) && l.h >= o && l.h < e; return `<span title="${on ? 'Séance ouverte' : 'Séance fermée'}"><i class="${on ? 'on' : ''}"></i>${c} <span class="num">${l.hour}:${l.minute}</span></span>` }).join('');
-  if ($('#nx')) $('#nx').innerHTML = nextEv();
+  if ($('#nx')) $('#nx').innerHTML = nextEv(); if (jet && $('#nst')) $('#nst').textContent = 'en direct, ' + hm(Date.now());
 }
 function foot() { const s = S.D.status; $('#ft').innerHTML = `${s && !s.err ? `Données mises à jour le ${new Date(s.at).toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'})}. ` : ''}Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, CNN, Cboe, Fed d\'Atlanta, Banque d\'Angleterre, Forex Factory, biquote, investingLive, TradingView et les comptes Bluesky des rédactions. Information seulement, pas un conseil d'investissement.` }
-setInterval(clock, 1000); setInterval(loadNews, 3e5); setInterval(loadFG, 3e5); setInterval(() => { loadAll() }, 9e5); setInterval(() => { if ($('#ses')) $('#ses').innerHTML = sessions() }, 6e4);
+setInterval(clock, 1000); /* Tout se met à jour seul : news à la seconde, secours toutes les 5 min (1 min si le flux est coupé), données dès que le serveur en publie, nouvelle version du site rechargée seule */
+let tn = Date.now(), th = 0, act = Date.now(); const VER = document.querySelector('script[src*="app.js"]').src.split('v=')[1];
+const news5 = force => { if (force || !document.hidden && Date.now() - tn > (jet ? 3e5 : 6e4)) { tn = Date.now(); loadNews() } };
+async function fresh() { if (document.hidden) return; try { const a = await json(`data/status.json?v=${Date.now()}`); if (a.at !== S.D.status?.at) await loadAll() } catch (e) {} }
+async function version() { if (document.hidden) return; try { const v = (await (await fetch('./?x=' + Date.now(), {cache: 'no-store'})).text()).match(/app\.js\?v=(\w+)/)?.[1]; if (v && v !== VER && sessionStorage.vu !== v && Date.now() - act > 3e4) { sessionStorage.vu = v; location.replace(location.pathname + '?v=' + v + location.hash) } } catch (e) {} }
+['pointerdown', 'keydown', 'scroll'].forEach(e => addEventListener(e, () => { act = Date.now() }, {passive: true}));
+function reveil() { if (document.hidden) { th = Date.now(); return } if (Date.now() - th < 2e4) return; th = Date.now(); jt = 2000; const o = js; if (o) { js = null; jet = false; try { o.close() } catch (e) {} } news5(1); fresh(); loadFG(); loadBQ(); version() }
+document.addEventListener('visibilitychange', reveil); addEventListener('pageshow', e => { if (e.persisted) { th = 0; reveil() } }); addEventListener('online', () => { th = 0; reveil() });
+setInterval(news5, 15e3); setInterval(fresh, 12e4); setInterval(version, 18e4); setInterval(react, 6e4); setInterval(loadFG, 3e5); setInterval(() => { if ($('#ses')) $('#ses').innerHTML = sessions() }, 6e4);
 if (PAGES[location.hash.slice(1)]) S.page = location.hash.slice(1);
 render(); clock(); loadNews(); loadFG(); loadAll().then(loadBQ);
 let bqt = 0; setInterval(() => { const n = Date.now(), hot = (S.ev || []).some(o => o.a == null && o.f != null && n > o.t - 5e3 && n < o.t + 9e5); if (n - bqt > (hot ? 15e3 : 12e4)) { bqt = n; if (!document.hidden) loadBQ() } }, 5e3);
