@@ -20,7 +20,7 @@ const ORDER = ['EUR', 'GBP', 'AUD', 'NZD', 'USD', 'CAD', 'CHF', 'JPY'], pairOf =
 const PAIRS = G8.flatMap((a, i) => G8.slice(i + 1).map(b => pairOf(a, b).join(''))).sort();
 
 const PAGES = {VUE: 'Accueil', BC: 'Banques centrales', MACRO: 'Macro', COT: 'COT', CAL: 'Calendrier', NEWS: 'News', SAISON: 'Saisonnalité'};
-const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', uh: [], ct: 'next', ei: true, ec: '', news: [], D: {}};
+const S = {page: 'VUE', per: '1J', bc: '', os: 'date', om: 'rel', mac: 'cpi', macC: 'USD', cot: 'EUR', sea: 'EURUSD', nf: true, nc: '', nt: 'live', ntv: 0, nn: 60, uh: [], ct: 'next', ei: true, ec: '', news: [], D: {}};
 
 /* ---------- données ---------- */
 const json = async u => { const r = await fetch(u); if (!r.ok) throw Error(r.status); return r.json() };
@@ -131,7 +131,13 @@ function patchCal() { buildCal(); const c = $('#cal'); if (c) { const y = c.scro
 
 const dataNews = () => (S.ev || []).filter(o => o.a != null && o.t < Date.now() && o.t > Date.now() - 6048e5 && (o.hi || o.ff && o.f != null)).map(o => ({t: o.t, s: 'Data', data: 1, hi: o.hi, m: o.n, k: [o.c], o}));
 const liveNews = () => has('ilive') ? (S.D.ilive.news || []).map(x => ({t: Date.parse(x[0]), s: 'investingLive', m: x[1], u: x[2], k: Object.keys(TAG).filter(k => TAG[k].test(x[1]))})) : [];
-const picked = () => S.news.concat(dataNews(), liveNews()).sort((a, b) => b.t - a.t).filter(x => x.data ? (x.hi || !S.nf) && (!S.nc || x.k.includes(S.nc)) : (!S.nf || keepNews(x)) && (!S.nc || x.k.includes(S.nc)));
+/* Un fil = des titres + un curseur par source. Une source bavarde remonte moins loin : on n'affiche que jusqu'à l'horizon où toutes sont chargées, sinon il y aurait des trous. */
+const fil = top => ({L: [], cur: {}, top, vide: 0, busy: false}), LIVE = {...fil(0), L: S.news}; let ARCH = null;
+const HUIT = () => { const d = new Date(); d.setHours(8, 0, 0, 0); return Math.min(Date.now(), +d) }, MINUIT = () => new Date().setHours(0, 0, 0, 0);
+const debut = () => S.nt === 'nuit' ? HUIT() : S.nt === 'hier' ? MINUIT() : S.nt === 'date' ? S.ntv : 0;
+function leFil() { const t = debut(); if (!t) return LIVE; if (!ARCH || ARCH.top !== t) { ARCH = fil(t); Object.keys(SRC).forEach(h => ARCH.cur[h] = new Date(t).toISOString()) } return ARCH }
+const horizon = F => { const c = Object.values(F.cur).filter(Boolean).map(x => Date.parse(x)); return c.length ? Math.max(...c) : 0 };
+const picked = (F = LIVE) => { const h = horizon(F), z = F.top || Infinity; return F.L.concat(dataNews(), liveNews()).filter(x => x.t >= h && x.t <= z && (x.data ? (x.hi || !S.nf) && (!S.nc || x.k.includes(S.nc)) : (!S.nf || keepNews(x)) && (!S.nc || x.k.includes(S.nc)))).sort((a, b) => b.t - a.t) };
 /* Dernière minute : un même pays, sur un sujet grave, cité par 5 rédactions en 45 minutes, ou par 2 dont une qui écrit « urgent » ou « breaking » */
 const assez = L => { const n = new Set(L.map(x => x.s)).size; return n >= 5 || n >= 2 && L.some(x => x.ur) };
 const LIEU = {'Cuba': /\bcuban?s?\b|havana|la havane/i, 'Iran': /\biran(ian)?s?\b|tehran|téhéran/i, 'Israël': /\bisraeli?s?\b|israël|\bgaza\b|\bhamas\b/i, 'Russie': /\brussian?s?\b|russie|moscow|kremlin|putin/i, 'Ukraine': /ukrain|\bkyiv\b/i, 'Chine': /\bchin(a|ese|e)\b|beijing|pékin/i, 'Taïwan': /taiwan|taïwan/i, 'Corée du Nord': /north korea|pyongyang|corée du nord/i, 'Corée du Sud': /south korea|seoul|corée du sud/i, 'Venezuela': /venezuela|caracas/i, 'Liban': /lebanon|lebanese|hezbollah|\bliban\b/i, 'Syrie': /\bsyria|syrie|damascus/i, 'Irak': /\biraqi?\b|\birak\b/i, 'Yémen': /yemen|houthi|yémen/i, 'Arabie saoudite': /\bsaudi|arabie saoudite/i, 'Pakistan': /pakistan/i, 'Inde': /\bindian?\b|\binde\b/i, 'Japon': /\bjapan|\bjapon|tokyo/i, 'Mexique': /mexic|mexique/i, 'Canada': /\bcanad/i, 'Groenland': /greenland|groenland/i, 'Panama': /panama/i, 'Turquie': /turkey|turkish|turquie|türkiye/i, 'Pologne': /\bpoland|\bpolish|pologne/i, 'Europe': /\beuropean union\b|\beu\b|union européenne/i};
@@ -159,7 +165,32 @@ function react() {
   document.querySelectorAll('.rx[data-t]').forEach(async e => { const t = +e.dataset.t, c = RX[t] ??= {}; if (c.busy || c.at && (c.at > t + 372e4 || Date.now() - c.at < 5e4)) return; c.busy = 1; const end = Math.min(Date.now(), t + 36e5);
     try { c.d = await Promise.all(RXM.map(async ([coin, n, d, u]) => { const q = await fetch('https://api.hyperliquid.xyz/info', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({type: 'candleSnapshot', req: {coin, interval: '1m', startTime: t - 9e5, endTime: end}})}); return [n, d, u, (await q.json()).map(x => [x.t, +x.c])] })); c.at = Date.now(); document.querySelectorAll(`.rx[data-t="${t}"]`).forEach(x => x.innerHTML = rxHTML(t)) } catch (x) { c.at = Date.now() } c.busy = 0 });
 }
-function newsList(n) { const l = picked().slice(0, n), now = Date.now(); return l.length ? l.map(x => x.data ? `<div class="nw dt ${now - x.t < 9e5 ? 'new' : ''}"><small><span class="num">${now - x.t > 72e6 ? new Date(x.t).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit'}) + ' ' : ''}${evTime(x.o)}</span><b>Résultat</b><em>${x.k[0]}</em></small>${esc(x.m)} : <b class="num am">${val(x.o, x.o.a)}</b> <span class="dim">${x.o.f != null ? `attendu${x.o.src === 'flux' ? '*' : ''} ${val(x.o, x.o.f)}, ` : ''}précédent ${val(x.o, x.o.p)}${verdict(x.o) ? ' · ' + verdict(x.o).replace(/<[^>]+>/g, '') : ''}</span></div>` : `<${x.u ? 'a' : 'div'} class="nw ${now - x.t < 9e5 ? 'new' : ''} ${x.pop ? 'pop' : ''}"${x.u ? ` target="_blank" rel="noopener" href="${esc(x.u)}"` : ''}><small><span class="num">${now - x.t > 72e6 ? new Date(x.t).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit'}) + ' ' : ''}${new Date(x.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}</span>${x.s}${x.k.map(k => `<em>${k}</em>`).join('')}</small>${esc(x.m)}${x.u ? '</a>' : '</div>'}`).join('') : `<div class="pad dim">${S.ne ? 'Fil de news indisponible pour le moment.' : S.news.length ? 'Aucune news récente sur ce filtre.' : 'Chargement…'}</div>` }
+const cle = x => x.id || x.u || x.m + x.t;
+const jour = t => { const k = new Date(t).toDateString(), n = Date.now(); return (k === new Date(n).toDateString() ? 'Aujourd\'hui, ' : k === new Date(n - 864e5).toDateString() ? 'Hier, ' : '') + new Date(t).toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'}) };
+function newsList() {
+  const F = leFil(), P = picked(F), l = P.slice(0, S.nn), now = Date.now(), h = horizon(F); let day = '';
+  if (!l.length && S.ne) return '<div class="pad dim">Fil de news indisponible pour le moment.</div>';
+  const html = l.map(x => { const k = new Date(x.t).toDateString(), sep = k !== day ? `<div class="day">${jour(x.t)}</div>` : ''; day = k; return sep + (x.data ? `<div data-i="${esc(cle(x))}" class="nw dt ${now - x.t < 9e5 ? 'new' : ''}"><small><span class="num">${evTime(x.o)}</span><b>Résultat</b><em>${x.k[0]}</em></small>${esc(x.m)} : <b class="num am">${val(x.o, x.o.a)}</b> <span class="dim">${x.o.f != null ? `attendu${x.o.src === 'flux' ? '*' : ''} ${val(x.o, x.o.f)}, ` : ''}précédent ${val(x.o, x.o.p)}${verdict(x.o) ? ' · ' + verdict(x.o).replace(/<[^>]+>/g, '') : ''}</span></div>` : `<${x.u ? 'a' : 'div'} data-i="${esc(cle(x))}" class="nw ${now - x.t < 9e5 ? 'new' : ''} ${x.pop ? 'pop' : ''}"${x.u ? ` target="_blank" rel="noopener" href="${esc(x.u)}"` : ''}><small><span class="num">${new Date(x.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}</span>${x.s}${x.k.map(k => `<em>${k}</em>`).join('')}</small>${esc(x.m)}${x.u ? '</a>' : '</div>'}`) }).join('');
+  const fin = !Object.values(F.cur).some(Boolean) && F.L.length, stop = F.vide >= 5 && P.length <= S.nn;
+  return html + `<div id="nmore" class="pad dim">${fin ? 'Début de l\'historique des sources.' : stop ? `Rien d'autre jusqu'au ${new Date(h).toLocaleDateString('fr-FR', {day: 'numeric', month: 'long'})}. <button class="lk" data-more="1">Continuer plus loin</button>` : 'Chargement des news plus anciennes…'}</div>`;
+}
+/* page suivante de chaque source en retard sur la cible */
+async function older(F) {
+  if (F.busy) return; const c0 = horizon(F); if (!c0) return; F.busy = true; const cible = c0 - 288e5, n0 = picked(F).length;
+  for (let i = 0; i < 5; i++) { const H = Object.keys(F.cur).filter(h => F.cur[h] && Date.parse(F.cur[h]) > cible); if (!H.length) break;
+    await Promise.all(H.map(async h => { try { const j = await page(h, F.cur[h]); j.feed.filter(x => !x.reason).forEach(({post: o}) => addPost(h, o.uri.split('/').pop(), o.record, o.embed, 0, F.L)); F.cur[h] = j.cursor && j.cursor < F.cur[h] ? j.cursor : null; F.err = 0 } catch (e) { F.err = (F.err || 0) + 1 } })); if (F.err > 20) break }
+  F.busy = false; F.vide = picked(F).length > n0 + 5 ? 0 : F.vide + 1; if (F === leFil()) showNews();
+}
+function suite() {
+  const e = $('#nmore'), n = $('#nl'); if (!e || !n) return; const bas = n.classList.contains('sc') ? n.getBoundingClientRect().bottom : innerHeight; if (e.getBoundingClientRect().top > bas + 500) return;
+  const F = leFil(); if (picked(F).length > S.nn) { S.nn += 60; showNews() } else if (F.vide < 5 && !(F.err > 20)) older(F);
+}
+addEventListener('scroll', () => { clearTimeout(suite.t); suite.t = setTimeout(suite, 60) }, {capture: true, passive: true});
+document.addEventListener('click', e => { if (e.target.closest('[data-more]')) { const F = leFil(); F.vide = 0; F.err = 0; showNews() } });
+document.addEventListener('change', e => { if (e.target.id !== 'ndt' || !e.target.value) return; const t = Date.parse(e.target.value); if (!t) return; S.nt = t > Date.now() ? 'live' : 'date'; S.ntv = t; S.nn = 60; render(); haut(); suite() });
+const haut = () => { const n = $('#nl'); if (n) n.scrollTop = 0 };
+const dtl = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) };
+const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['nuit', 'Cette nuit'], ['hier', 'Hier']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label></div>`;
 const ugBox = () => `<section id="ug">${urgent()}</section>`;
 const newsTabs = () => tabs('nc', [['', 'Tout'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => `<span id="nst" class="live ${jet ? '' : 'off'}">${jet ? 'en direct, ' + hm(Date.now()) : 'reconnexion'}</span>`;
 
@@ -269,7 +300,7 @@ function pathDraw() {
 /* ---------- pages ---------- */
 const P = {
   VUE() {
-    return ugBox() + pn('c5 home', 'News en direct', newsSub(), newsTabs() + `<div class="sc" id="nl">${newsList(60)}</div>`)
+    return ugBox() + pn('c5 home', 'News en direct', newsSub(), timeTabs() + newsTabs() + `<div class="sc" id="nl">${newsList()}</div>`)
       + pn('c4 home', 'Calendrier', 'heure de ton appareil', `<div id="nx">${nextEv()}</div>${evTabs()}<div class="sc" id="cal">${evList()}${evNote}</div>`)
       + pn('c3 home', 'Sentiment du marché', 'Fear & Greed', '<div class="sc"><div id="fg"></div><div class="sub">VIX</div><div id="vx"></div><div class="tv" id="tvv" style="height:150px"></div><div class="pad dim" style="font-size:12.5px">Courbe TradingView : CFD calé sur les futures, donc souvent au-dessus du VIX officiel.</div><div id="s2"></div></div>', 'sent');
   },
@@ -292,7 +323,7 @@ const P = {
       + pn('c5', esc(N[S.cot] || S.cot), 'position nette, 3 ans', chart('g1', 300) + '<div class="pad dim"><p>Indice 100 = net le plus acheteur des 3 dernières années, 0 = le plus vendeur.</p><p>Contrats futures seuls, positions des non-commerciaux. « Sur 1 sem. » compare au dernier relevé vieux d\'au moins 6 jours.</p></div>');
   },
   CAL() { return pn('c8', 'Calendrier', '15 jours à venir, 7 jours passés', `<div id="nx">${nextEv()}</div><div class="fl">${evTabs()}${tabs('ei', [['1', 'Importantes'], ['0', 'Toutes']], S.ei ? '1' : '0')}</div>${tabs('ec', [['', 'Toutes devises'], ...CCY.map(c => [c, c])], S.ec, 1)}<div id="cal">${evList(1)}${evNote}</div>`) + pn('c4', 'Sessions', 'heure de ton appareil', `<div id="ses">${sessions()}</div>`) + pn('', 'Réunions 2027', '', `<div class="sc"><table><thead><tr><th>Banque<th class="g">Dates de décision</thead>${CCY.map(c => `<tr><td><b class="am">${c}</b> ${BANK[c]}<td class="g w">${meets(c).map(d => `<span class="${d < today() ? 'dim' : ''}">${jm(d).slice(0, 5)}</span>`).join(' · ')}`).join('')}</table></div>`) },
-  NEWS() { return ugBox() + pn('', 'News en direct', newsSub(), tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Toutes les news']], S.nf ? '1' : '0') + newsTabs() + `<div class="pad dim" style="font-size:13px">Sources : ${Object.values(SRC).join(', ')} (comptes officiels vérifiés) et investingLive. « Résultat » : chiffre publié, repris du calendrier.</div><div id="nl">${newsList(120)}</div>`) },
+  NEWS() { return ugBox() + pn('', 'News en direct', newsSub(), tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Toutes les news']], S.nf ? '1' : '0') + timeTabs() + newsTabs() + `<div class="pad dim" style="font-size:13px">Sources : ${Object.values(SRC).join(', ')} (comptes officiels vérifiés) et investingLive. « Résultat » : chiffre publié, repris du calendrier.</div><div id="nl">${newsList()}</div>`) },
   SAISON() {
     if (!has('season')) return pn('', 'Saisonnalité', '', wait('season')); const a = S.sea.slice(0, 3), b = S.sea.slice(3), d = S.D.season, v = d.months.map((m, i) => [m, d.usd[b][i] / d.usd[a][i]]), B = MO.map(() => []);
     for (let i = 1; i < v.length; i++) B[+v[i][0].slice(5) - 1].push((v[i][1] / v[i - 1][1] - 1) * 100); const A = B.map(x => x.slice(-20)), M = A.map(x => x.reduce((s, y) => s + y, 0) / x.length), now = new Date().getMonth(); S.seaM = M.map((x, i) => [i, x]);
@@ -319,12 +350,12 @@ function render() {
   else { p.replaceChildren(...N); p.dataset.page = S.page } AFTER[S.page]?.();
 }
 function go(p) { if (location.hash.slice(1) !== p) location.hash = p; else { S.page = p; render() } }
-addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PAGES[p]) { S.page = p; render(); scrollTo(0, 0) } });
+addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PAGES[p]) { S.page = p; S.nn = 60; render(); scrollTo(0, 0); suite() } });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-p],[data-k],[data-y]'); if (!b) return; const d = b.dataset;
   if (d.p) return go(d.p);
   const k = d.k || d.y; if (k === 'uh') S.uh.push(d.v); else if (k === 'nf' || k === 'ei') S[k] = d.v === '1'; else S[k] = d.v;
-  render(); if (k === 'bc' && d.y) scrollTo(0, 0);
+  if (['nt', 'nf', 'nc'].includes(k)) { S.nn = 60; leFil().vide = 0 } render(); if (['nt', 'nf', 'nc'].includes(k)) haut(); suite(); if (k === 'bc' && d.y) scrollTo(0, 0);
 });
 
 /* ---------- commande ---------- */
@@ -353,13 +384,19 @@ const SPORT = /\b(nba|nfl|nhl|mlb|ncaa|premier league|champions league|cricket|t
 const keepNews = x => x.k.length > 0 || (KW.test(x.m) || GEO.test(x.m)) && !SOFT.test(x.m) && !SPORT.test(x.m);
 const SOFT = /podcast|prop trad|brokers?\b|swing traders|playbook|job market|housing tips|stock picks?|best stocks|stocks? to buy|why i.?m|say?s? career|retail stock|beauty|joshing|josh brown|cramer/i;
 const tidy = t => t.replace(/#(?=\p{L})/gu, '').replace(/\b(É|E)tatsUnis/g, 'États-Unis').replace(/ÉtatsUnis/g, 'États-Unis').replace(/\s*\| CNN.*$/, '').replace(/https?:\/\/\S+|\b[\w.-]+\.(ly|rs|cx|fu|al|com|co|gg|bg|ms|news|it|st|fr)\/\S*/gi, '').replace(/\s*(📷|📸|🎨|🎥|📌).*$/u, '').replace(/\s+/g, ' ').trim().replace(/\s*((read|hear|see|watch) more[^.]*|more( here)?:|:)$/i, '').trim();
-function addPost(h, key, rec, embed, pop) {
-  const e = rec.embed?.external || embed?.external, u = e?.uri || (rec.facets || []).flatMap(x => x.features || []).map(x => x.uri).find(x => /^https:\/\/(?!bsky\.)/.test(x || '')) || '', m = tidy(e?.title || '') || tidy(rec.text || ''), id = h + '/' + key; if (!m) return false; const t = Math.min(Date.now(), +new Date(rec.createdAt)), dup = S.news.find(x => x.id === id || x.m === m); if (dup) { if (dup.s === SRC[h] && t < dup.t) dup.t = t; if (/\b(urgent|breaking)\b/i.test((rec.text || '').slice(0, 40))) dup.ur = 1; return false }
-  S.news.push({id, t, ur: /\b(urgent|breaking)\b/i.test((rec.text || '').slice(0, 40)), s: SRC[h], m, pop, k: Object.keys(TAG).filter(k => TAG[k].test(m)), u: /^https:\/\//.test(u) ? u : ''}); return true;
+function addPost(h, key, rec, embed, pop, L = S.news) {
+  const e = rec.embed?.external || embed?.external, u = e?.uri || (rec.facets || []).flatMap(x => x.features || []).map(x => x.uri).find(x => /^https:\/\/(?!bsky\.)/.test(x || '')) || '', m = tidy(e?.title || '') || tidy(rec.text || ''), id = h + '/' + key; if (!m) return false; const t = Math.min(Date.now(), +new Date(rec.createdAt)), dup = L.find(x => x.id === id || x.m === m && Math.abs(x.t - t) < 1728e5); if (dup) { if (dup.s === SRC[h] && t < dup.t) dup.t = t; if (/\b(urgent|breaking)\b/i.test((rec.text || '').slice(0, 40))) dup.ur = 1; return false }
+  L.push({id, t, ur: /\b(urgent|breaking)\b/i.test((rec.text || '').slice(0, 40)), s: SRC[h], m, pop, k: Object.keys(TAG).filter(k => TAG[k].test(m)), u: /^https:\/\//.test(u) ? u : ''}); return true;
 }
-function showNews() { S.news.sort((a, b) => b.t - a.t); S.news.length = Math.min(S.news.length, 1800); const g = $('#ug'); if (g) { g.innerHTML = urgent(); react() } const n = $('#nl'); if (n) { const y = n.scrollTop; n.innerHTML = newsList(S.page === 'NEWS' ? 120 : 60); n.scrollTop = y } S.news.forEach(x => x.pop = 0) }
+const page = (h, c) => json(`https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${h}&limit=100&filter=posts_no_replies${c ? '&cursor=' + encodeURIComponent(c) : ''}`);
+function showNews() {
+  const g = $('#ug'); if (g) { const u = urgent(); if (g.dataset.h !== u) { g.innerHTML = u; g.dataset.h = u } react() }
+  const n = $('#nl'); if (n) { const box = n.classList.contains('sc'), t0 = box ? n.getBoundingClientRect().top : 0, lu = box ? n.scrollTop > 8 : n.getBoundingClientRect().top < 0, a = lu && [...n.querySelectorAll('[data-i]')].find(x => x.getBoundingClientRect().bottom > t0), id = a && a.dataset.i, y = a && a.getBoundingClientRect().top, s0 = n.scrollTop;
+    n.innerHTML = newsList(); n.scrollTop = s0; const b = id && [...n.querySelectorAll('[data-i]')].find(x => x.dataset.i === id); if (b) { const d = b.getBoundingClientRect().top - y; if (Math.abs(d) > 1) box ? n.scrollTop += d : scrollBy(0, d) } }
+  S.news.forEach(x => x.pop = 0); clearTimeout(suite.t); suite.t = setTimeout(suite, 120);
+}
 async function loadNews() {
-  const r = await Promise.allSettled(Object.keys(SRC).map(h => json(`https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${h}&limit=100&filter=posts_no_replies`).then(j => j.feed.filter(x => !x.reason).forEach(({post: o}) => { DID[o.author.did] = h; addPost(h, o.uri.split('/').pop(), o.record, o.embed) }))));
+  const r = await Promise.allSettled(Object.keys(SRC).map(h => page(h).then(j => { LIVE.cur[h] ??= j.cursor; j.feed.filter(x => !x.reason).forEach(({post: o}) => { DID[o.author.did] = h; addPost(h, o.uri.split('/').pop(), o.record, o.embed) }) })));
   S.ne = !S.news.length && r.every(x => x.status === 'rejected'); showNews(); if (!js) jetstream(); react();
 }
 /* flux Bluesky : les titres arrivent à la seconde où les rédactions les publient */
@@ -383,8 +420,8 @@ const news5 = force => { if (force || !document.hidden && Date.now() - tn > (jet
 async function fresh() { if (document.hidden) return; try { const a = await json(`data/status.json?v=${Date.now()}`); if (a.at !== S.D.status?.at) await loadAll() } catch (e) {} }
 async function version() { if (document.hidden) return; try { const v = (await (await fetch('./?x=' + Date.now(), {cache: 'no-store'})).text()).match(/app\.js\?v=(\w+)/)?.[1]; if (v && v !== VER && sessionStorage.vu !== v && Date.now() - act > 3e4) { sessionStorage.vu = v; location.replace(location.pathname + '?v=' + v + location.hash) } } catch (e) {} }
 ['pointerdown', 'keydown', 'scroll'].forEach(e => addEventListener(e, () => { act = Date.now() }, {passive: true}));
-function reveil() { if (document.hidden) { th = Date.now(); return } if (Date.now() - th < 2e4) return; th = Date.now(); jt = 2000; const o = js; if (o) { js = null; jet = false; try { o.close() } catch (e) {} } news5(1); fresh(); loadFG(); loadBQ(); version() }
-document.addEventListener('visibilitychange', reveil); addEventListener('pageshow', e => { if (e.persisted) { th = 0; reveil() } }); addEventListener('online', () => { th = 0; reveil() });
+function reveil() { if (document.hidden) { th = Date.now(); return } const abs = Date.now() - th; if (abs < 2e4) return; if (abs > 36e5) { S.news.length = 0; LIVE.cur = {}; LIVE.vide = 0 } th = Date.now(); jt = 2000; const o = js; if (o) { js = null; jet = false; try { o.close() } catch (e) {} } news5(1); fresh(); loadFG(); loadBQ(); version() }
+document.addEventListener('visibilitychange', reveil); addEventListener('pageshow', e => { if (e.persisted) { th = Date.now() - 3e4; reveil() } }); addEventListener('online', () => { th = Date.now() - 3e4; reveil() });
 setInterval(news5, 15e3); setInterval(fresh, 12e4); setInterval(version, 18e4); setInterval(react, 6e4); setInterval(loadFG, 3e5); setInterval(() => { if ($('#ses')) $('#ses').innerHTML = sessions() }, 6e4);
 if (PAGES[location.hash.slice(1)]) S.page = location.hash.slice(1);
 render(); clock(); loadNews(); loadFG(); loadAll().then(loadBQ);

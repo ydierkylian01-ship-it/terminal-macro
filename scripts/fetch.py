@@ -293,8 +293,8 @@ def ilive():
             for n, x in r.items():
                 if c:
                     rng[(c, n, u)] = {'c': c, 'n': n, 'at': at, 'u': u, **x}
-    lim, lim2 = f'{TODAY - timedelta(days=2)}', f'{TODAY - timedelta(days=12)}'
-    return {'source': 'investingLive (RSS)', 'news': sorted((x for x in news.values() if x[0] > lim), reverse=True)[:120], 'ranges': [x for x in rng.values() if x['at'] > lim2]}
+    lim, lim2 = f'{TODAY - timedelta(days=60)}', f'{TODAY - timedelta(days=12)}'
+    return {'source': 'investingLive (RSS)', 'news': sorted((x for x in news.values() if x[0] > lim), reverse=True)[:2000], 'ranges': [x for x in rng.values() if x['at'] > lim2]}
 
 
 CB = {'Fed': 'USD', 'ECB': 'EUR', 'BoE': 'GBP', 'BoJ': 'JPY', 'SNB': 'CHF', 'BoC': 'CAD', 'RBA': 'AUD', 'RBNZ': 'NZD'}
