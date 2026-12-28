@@ -458,11 +458,11 @@ def eco():
             raise ValueError('plusieurs séries')
         return {x['TIME_PERIOD']: float(x['OBS_VALUE']) for x in r if x['OBS_VALUE']}
 
-    def core(a):
+    def core(a, fq='M'):
         o = {}
         for fl in ('DSD_PRICES@DF_PRICES_ALL', 'DSD_PRICES_COICOP2018@DF_PRICES_C2018_ALL'):
             try:
-                o |= {r['TIME_PERIOD']: float(r['OBS_VALUE']) for r in rows(get(f'https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,{fl},1.0/{a}.M.N.CPI.PA._TXCP01_NRG.N.GY?startPeriod={since}-01&dimensionAtObservation=AllDimensions&format=csvfile', 60, 1)) if r['OBS_VALUE']}
+                o |= {r['TIME_PERIOD']: float(r['OBS_VALUE']) for r in rows(get(f'https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,{fl},1.0/{a}.{fq}.N.CPI.PA._TXCP01_NRG.N.GY?startPeriod={since}&dimensionAtObservation=AllDimensions&format=csvfile', 60, 1)) if r['OBS_VALUE']}
             except Exception:
                 pass
         return o
@@ -541,6 +541,7 @@ def eco():
                 ('ret', 'Dépenses des ménages, 1 mois', '%', 1, 'ABS', AB + 'economy/finance/monthly-household-spending-indicator', None, 'Household Spending m/m', 0)],
         'NZD': [('cpi', 'Inflation CPI, 1 an', '%', 1, 'Stats NZ', NZ + 'indicators/consumers-price-index-cpi/', None, 'CPI y/y', 'cpi'),
                 ('cpiq', 'Inflation, 1 trimestre', '%', 1, 'Stats NZ', NZ + 'indicators/consumers-price-index-cpi/', None, 'CPI q/q', 0),
+                ('core', 'Hors alimentation et énergie, 1 an', '%', 1, 'Stats NZ, via l\'OCDE', NZ + 'indicators/consumers-price-index-cpi/', lambda: core('NZL', 'Q'), '', 0),
                 ('une', 'Chômage', '%', 1, 'Stats NZ', NZ + 'indicators/unemployment-rate/', None, 'Unemployment Rate', 'une'),
                 ('emp', 'Emploi, 1 trimestre', '%', 1, 'Stats NZ', NZ + 'indicators/employment-rate/', None, 'Employment Change q/q', 0),
                 ('gdpq', 'PIB trimestriel', '%', 1, 'Stats NZ', NZ + 'topics/gross-domestic-product', None, 'GDP q/q', 0),
