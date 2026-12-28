@@ -135,13 +135,19 @@ function patchCal() { buildCal(); const c = $('#cal'); if (c) { const y = c.scro
 
 const dataNews = () => (S.ev || []).filter(o => o.a != null && o.t < Date.now() && o.t > Date.now() - 6048e5 && (o.hi || o.ff && o.f != null)).map(o => ({t: o.t, s: 'Data', data: 1, hi: o.hi, m: o.n, k: [o.c], o}));
 /* FinancialJuice : fil de headlines pour traders. Le widget officiel est instantané ; leur RSS (régénéré toutes les 5 min) alimente la liste, les filtres et l'alerte. Archive gardée seulement dans ce navigateur. */
-const FJ = {L: [], pas: 3e5, prochain: 0}; try { FJ.L = JSON.parse(localStorage.fj || '[]').filter(x => x.t > Date.now() - 6048e5) } catch (e) {}
+/* FinancialJuice refait son flux toutes les 5 min environ et n'accepte qu'une demande par minute et par connexion (erreur 429 sinon).
+   On revient donc juste après chaque mise à jour, et 65 à 95 s plus tard si un autre appareil est passé avant. Les onglets d'un même navigateur se partagent le résultat. */
+const FJ = {L: [], prochain: 0, ok: 0}, fjLire = () => { try { FJ.L = JSON.parse(localStorage.fj || '[]').filter(x => x.t > Date.now() - 6048e5) } catch (e) {} }; fjLire();
+addEventListener('storage', e => { if (e.key === 'fj') { fjLire(); FJ.ok = Date.now(); FJ.prochain = Math.max(FJ.prochain, Date.now() + 2e5); showNews() } });
 async function loadFJ() {
-  if (document.hidden || Date.now() < FJ.prochain) return; FJ.prochain = Date.now() + FJ.pas;
-  try { const x = new DOMParser().parseFromString(await (await fetch('https://www.financialjuice.com/feed.ashx?xy=rss')).text(), 'text/xml'), I = [...x.querySelectorAll('item')]; if (!I.length) throw 0; FJ.pas = 3e5; const maj = Date.parse(x.querySelector('channel > pubDate')?.textContent || ''); /* le flux est refait toutes les 5 min : on revient juste après */ if (maj) FJ.prochain = Math.max(Date.now() + 6e4, Math.min(Date.now() + 3e5, maj + 306e3)); let n = 0;
+  const now = Date.now(); if (document.hidden || now < FJ.prochain) return;
+  try { const q = +localStorage.fjq || 0; if (now - q < 62e3 && now >= q) { FJ.prochain = q + 65e3; return } localStorage.fjq = now } catch (e) {}
+  FJ.prochain = now + 65e3 + Math.random() * 3e4;
+  try { const q = await fetch('https://www.financialjuice.com/feed.ashx?xy=rss'); if (!q.ok) throw 0; const x = new DOMParser().parseFromString(await q.text(), 'text/xml'), I = [...x.querySelectorAll('item')]; if (!I.length) throw 0;
+    const maj = Date.parse(x.querySelector('channel > pubDate')?.textContent || ''); FJ.ok = Date.now(); if (maj) FJ.prochain = Math.max(FJ.prochain, Math.min(Date.now() + 3e5, maj + 304e3 + Math.random() * 8e3)); let n = 0;
     for (const i of I) { const g = k => i.querySelector(k)?.textContent.trim() || '', m = g('title').replace(/^FinancialJuice:\s*/, '').replace(/\s+/g, ' ').trim(), id = 'fj' + g('guid'), t = Date.parse(g('pubDate')); if (m.length < 12 || !t || FJ.L.some(y => y.id === id)) continue; const u = g('link'); FJ.L.push({id, t, s: 'FinancialJuice', m, u: /^https:\/\/www\.financialjuice\.com\//.test(u) ? u : '', k: Object.keys(TAG).filter(k => TAG[k].test(m)), fj: 1}); n++ }
-    if (n) { FJ.L = FJ.L.sort((a, b) => b.t - a.t).slice(0, 2500); try { localStorage.fj = JSON.stringify(FJ.L) } catch (e) {} showNews() }
-  } catch (e) { FJ.pas = Math.min(6e5, FJ.pas * 1.6); FJ.prochain = Date.now() + FJ.pas }
+    if (n) { FJ.L = FJ.L.sort((a, b) => b.t - a.t).slice(0, 2500); try { localStorage.fj = JSON.stringify(FJ.L.map(({id, t, s, m, u, k, fj}) => ({id, t, s, m, u, k, fj}))) } catch (e) {} showNews() }
+  } catch (e) {}
 }
 const flash = () => { const f = $('#fj'); if (f && !f.src) f.src = `https://feed.financialjuice.com/widgets/headlines.aspx?wtype=NEWS&mode=table&container=fj&width=100%25&height=${Math.max(170, f.parentNode.clientHeight - 6)}px&backC=121211&fontC=f2ede6&affurl=` };
 const liveNews = () => FJ.L.concat(!has('ilive') ? [] : (S.D.ilive.news || []).map(x => ({t: Date.parse(x[0]), s: 'investingLive', m: x[1], u: x[2], k: Object.keys(TAG).filter(k => TAG[k].test(x[1]))})));
@@ -151,7 +157,35 @@ const HUIT = () => { const d = new Date(); d.setHours(8, 0, 0, 0); return Math.m
 const debut = () => S.nt === 'nuit' ? HUIT() : S.nt === 'hier' ? MINUIT() : S.nt === 'date' ? S.ntv : 0;
 function leFil() { const t = debut(); if (!t) return LIVE; if (!ARCH || ARCH.top !== t) { ARCH = fil(t); Object.keys(SRC).forEach(h => ARCH.cur[h] = new Date(t).toISOString()) } return ARCH }
 const horizon = F => { const c = Object.values(F.cur).filter(Boolean).map(x => Date.parse(x)); return c.length ? Math.max(...c) : 0 };
-const picked = (F = LIVE) => { const h = horizon(F), z = F.top || Infinity; return F.L.concat(dataNews(), liveNews()).filter(x => x.t >= h && x.t <= z && (x.data ? (x.hi || !S.nf) && (!S.nc || x.k.includes(S.nc)) : (!S.nf || keepNews(x)) && (!S.nc || x.k.includes(S.nc)))).sort((a, b) => b.t - a.t) };
+const picked = (F = LIVE) => { const h = horizon(F), z = F.top || Infinity, L = F.L.concat(dataNews(), liveNews()).filter(x => x.t >= h && x.t <= z && (x.data ? x.hi || !S.nf : !S.nf || keepNews(x))).sort((a, b) => b.t - a.t); classer(L); return S.nc ? L.filter(x => S.nc === '!' ? x.i === 2 : x.k.includes(S.nc)) : L };
+/* Importance d'un titre, calculée sur ses mots : 2 = rouge, 1 = orange, 0 = rien. r = effet probable sur l'appétit pour le risque, seulement quand le titre est sans ambiguïté. */
+const MOU = /^(commentary|opinion|analysis|explainer|how|why|what|who|when|where|here'?s|inside|photos?|the first images|after|from .+ to|(two|three|four|five|six|seven|\d+) \w+ (things|charts|ways|factors|stocks)|three factors|comment|pourquoi|ce que)\b|\?$|\bcharts?\b|stocks? (making|to)|morning juice|week ahead|need to know|market wrap|matrix|implied vol|expected move|live updates|en images|newsletter|\bcould now\b/i;
+const NIE = /\b(no|not|nobody|denies|denied|deny|rejects?|rejected|refuses?|without|collapses?|violat\w+|breach\w*|unlikely|doubts?|won't|didn.?t|doesn.?t|isn.?t|rules? out|ends? (the )?(ceasefire|truce)|pas|aucun)\b/i;
+const PAIX = /\b(ceasefire|truce|peace|trade) (deal|agreement|accord|pact|agreed|reached|begins|takes effect|signed)\b|\bagree(s|d)? (to|on) (a |an |the )?([\w-]+ ){0,3}(ceasefire|truce|deal|peace)\b|\b(pauses?|suspends?|lifts?|delays?|scraps?|removes?|cuts?|lowers?) ([\w'’.%-]+ ){0,5}(tariffs?|sanctions)\b|\bde-?escalat\w+|\breopens? ([\w'’-]+ ){0,4}(strait|hormuz|canal)\b|accord de paix|cessez-le-feu conclu/i;
+const ACTE = {diplo: /\b(severs?|severed|cuts?( off)?|breaks?( off)?|suspends?|rompt|rompent) ([\w'’-]+ ){0,3}(ties|relations)\b|expels? ([\w'’-]+ ){0,4}(ambassador|diplomats?)/i,
+  guerre: /\b(declares? war|state of war|invades?|invaded|invasion|ground (operation|offensive)|troops (enter|cross|land)\w*|martial law|state of emergency|coup d|military coup|coup attempt|nuclear (test|strike|weapon)|blockades?|closes? ([\w'’-]+ ){0,4}(strait|hormuz|airspace))\b|déclare la guerre|envahi/i,
+  frappe: /\b(air ?strikes?|(precision|military|missile|drone|retaliatory) (strikes?|attacks?)|strikes? (on|against|cuba|iran|in)\b|(launch\w*|carr\w+ out|order\w*) ([\w'’“‘-]+ ){0,3}(strikes?|attacks?)|struck|bomb(s|ed|ing)|attack(s|ed) |missiles? (hit|fired|launched)|fires? missiles?|explosions?|shoots? down|shot down)|\b(us|u\.s\.|israel|russia|iran|china) (strikes|attacks|hits)\b|ont frappé|frappes? (sur|contre|américaines?)/i,
+  sanctions: /\b(imposes?|announces?|new|fresh|slaps?|adds?|expands?|threatens?) ([\w'’.%-]+ ){0,4}(sanctions|export (ban|curb|control)s?)\b/i,
+  droits: /\b(imposes?|announces?|raises?|new|threatens?|hikes?|slaps?|doubles?|will (put|place)) ([\w'’.%-]+ ){0,5}tariffs?\b|\btariffs? of \d|\d+% tariffs?/i,
+  krach: /\b(bank (failure|collapse|run)|(sovereign|debt) default|defaults? on|credit rating (cut|downgrade)|downgrades? ([\w'’-]+ ){0,3}(rating|sovereign)|circuit breaker|trading halted)\b/i};
+const POIDS = /\b(us|u\.s\.|american?|trump|pentagon|washington|états-unis|nato|otan|iran\w*|chin\w+|beijing|taiwan\w*|cub\w+|havana|havane|north korea\w*|hormuz|nuclear|oil|opec)\b/i, GREVE = /\b(union|workers?|walkout|rail|pilots?|teachers?|nurses?|dockworkers?|strike price|syndicat)\b/i;
+const BANQ = /\b(fed|fomc|federal reserve|ecb|bce|boe|bank of england|boj|bank of japan|snb|boc|bank of canada|rba|rbnz|pboc)\b/i, CHEF = /\b(warsh|lagarde|ueda|bailey|schlegel|macklem|bullock|breman|fed chair|bessent)\b/i, MONET = /\b(rates?|hikes?|cuts?|inflation|policy|intervention|easing|tightening|yen|dollar|neutral|taux)\b/i;
+const DECID = /\b(raises?|hikes?|cuts?|lowers?|holds?|keeps?|leaves?|maintains?|relève|abaisse|maintient) ([\w'’.%-]+ ){0,6}(rates?|taux)\b|\brate decision\b|\binterest rate actual\b|\bemergency (meeting|rate)\b/i, PEUTETRE = /\b(could|may|might|seen|expect\w*|likely|bets?|forecasts?|should|would|says?|to (cut|hike|raise|hold)|if|poll|traders|analysts?|economists?|goldman|jpmorgan|ubs|citi|bofa|ing)\b/i;
+const CHIF = /\bactual\b/i, GROS = /\b(cpi|hicp|pce|non-?farm|payrolls?|unemployment rate|gdp|retail sales|ism|employment change|average (hourly )?earnings)\b/i, PAYS = /\b(french|german|italian|spanish|dutch|belgian|portuguese|austrian|irish|greek|finnish|swedish|norwegian|swiss kof)\b/i, INTERV = /\b(fx|currency|yen|forex) intervention\b|\binterven(es?|ed) ([\w'’-]+ ){0,4}(yen|currency|fx|forex|market)/i, OPEP = /\bopec\+? ([\w'’-]+ ){0,5}(cuts?|raises?|hikes?|output|agrees?|increase)/i;
+const ZONE = /\b(us|u\.s\.|euro ?zone|euro area|eurozone|uk|japan(ese)?|tokyo|swiss|switzerland|canad\w+|australia\w*|new zealand|nz|german (cpi|hicp))\b/i, REAC = /\b(voices?|condemns?|urges?|calls? (for|on)|reacts?|reactions?|concerns?|celebrat\w+|spokes(person|man|woman) on|justify|evidence|legality|following|after|amid|supports?|consult\w*|réagi\w+|condamne)\b/i;
+function noter(x) {
+  if (x.data) return {n: x.hi ? 2 : 1, r: '', a: ''}; const m = x.m, o = {n: 0, r: '', a: ''}, sp = SPORT.test(m) || SOFT.test(m); if (sp || MOU.test(m)) return o;
+  const non = NIE.test(m), paix = PAIX.test(m), acte = paix || GREVE.test(m) && /strike/i.test(m) ? '' : Object.keys(ACTE).find(k => ACTE[k].test(m)) || '', lieu = Object.keys(LIEU).find(k => LIEU[k].test(m)) || '';
+  if (paix && !non) { o.n = POIDS.test(m) || lieu ? 2 : 1; o.r = 'on'; o.a = 'paix ' + lieu }
+  else if (acte && (lieu || POIDS.test(m))) { const mou = non || REAC.test(m); o.n = mou ? 1 : acte === 'krach' || POIDS.test(m) ? 2 : 1; o.r = mou ? '' : 'off'; o.a = acte + ' ' + lieu }
+  else if (acte === 'krach' && !non) { o.n = 2; o.r = 'off'; o.a = acte }
+  if (BANQ.test(m) && DECID.test(m) && !PEUTETRE.test(m) || INTERV.test(m) && !non || OPEP.test(m) && !/could|may|might|likely|expected|sources|poll/i.test(m) || CHIF.test(m) && GROS.test(m) && ZONE.test(m) && !PAYS.test(m)) o.n = 2;
+  else if (CHEF.test(m) && (x.fj || x.s === 'investingLive')) o.n = Math.max(o.n, MONET.test(m) ? 2 : 1);
+  else if (!o.n && (x.k.length || CHIF.test(m) || BANQ.test(m) || /\b(entity list|1260h)\b/i.test(m) || x.ur && (KW.test(m) || GEO.test(m)))) o.n = 1;
+  return o;
+}
+/* le même événement repris par dix rédactions ne donne qu'une ligne rouge : les reprises passent en orange (3 h pour les flashs, 12 h pour les articles) */
+function classer(L) { const vu = {}; for (let j = L.length - 1; j >= 0; j--) { const x = L[j], o = x.o_ ??= noter(x); x.i = o.n; x.r = o.r; if (o.a && o.n === 2) { if (x.t - (vu[o.a] || 0) < (x.fj || x.ur || x.s === 'investingLive' ? 108e5 : 432e5)) x.i = 1; else vu[o.a] = x.t } } }
 /* Dernière minute : un même pays, sur un sujet grave, cité par 5 rédactions en 45 minutes, ou par 2 dont une qui écrit « urgent » ou « breaking » */
 const assez = L => { const n = new Set(L.map(x => x.s)).size; return n >= 5 || n >= 2 && L.some(x => x.ur) };
 /* rafale : au moins 3 flashs FinancialJuice sur ce pays en 3 minutes, dont un grave */
@@ -185,10 +219,10 @@ function react() {
 const cle = x => x.id || x.u || x.m + x.t;
 const jour = t => { const k = new Date(t).toDateString(), n = Date.now(); return (k === new Date(n).toDateString() ? 'Aujourd\'hui, ' : k === new Date(n - 864e5).toDateString() ? 'Hier, ' : '') + new Date(t).toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'}) };
 function newsList() {
-  if (enDirect()) return '';
+  if (brut()) return '';
   const F = leFil(), P = picked(F), l = P.slice(0, S.nn), now = Date.now(), h = horizon(F); let day = '';
   if (!l.length && S.ne) return '<div class="pad dim">Fil de news indisponible pour le moment.</div>';
-  const html = l.map(x => { const k = new Date(x.t).toDateString(), sep = k !== day ? `<div class="day">${jour(x.t)}</div>` : ''; day = k; return sep + (x.data ? `<div data-i="${esc(cle(x))}" class="nw dt ${now - x.t < 9e5 ? 'new' : ''}"><small><span class="num">${evTime(x.o)}</span><b>Résultat</b><em>${x.k[0]}</em></small>${esc(x.m)} : <b class="num am">${val(x.o, x.o.a)}</b> <span class="dim">${x.o.f != null ? `attendu${x.o.src === 'flux' ? '*' : ''} ${val(x.o, x.o.f)}, ` : ''}précédent ${val(x.o, x.o.p)}${verdict(x.o) ? ' · ' + verdict(x.o).replace(/<[^>]+>/g, '') : ''}</span></div>` : `<${x.u ? 'a' : 'div'} data-i="${esc(cle(x))}" class="nw ${now - x.t < 9e5 ? 'new' : ''} ${x.pop ? 'pop' : ''}"${x.u ? ` target="_blank" rel="noopener" href="${esc(x.u)}"` : ''}><small><span class="num">${new Date(x.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}</span>${x.s}${x.k.map(k => `<em>${k}</em>`).join('')}</small>${esc(x.m)}${x.u ? '</a>' : '</div>'}`) }).join('');
+  const html = l.map(x => { const k = new Date(x.t).toDateString(), sep = k !== day ? `<div class="day">${jour(x.t)}</div>` : ''; day = k; return sep + (x.data ? `<div data-i="${esc(cle(x))}" class="nw dt i${x.i} ${now - x.t < 9e5 ? 'new' : ''}">${esc(x.m)} : <b class="num am">${val(x.o, x.o.a)}</b> <span class="dim">${x.o.f != null ? `attendu${x.o.src === 'flux' ? '*' : ''} ${val(x.o, x.o.f)}, ` : ''}précédent ${val(x.o, x.o.p)}${verdict(x.o) ? ' · ' + verdict(x.o).replace(/<[^>]+>/g, '') : ''}</span><small><span class="num">${evTime(x.o)}</span><b>Résultat</b><em>${x.k[0]}</em></small></div>` : `<${x.u ? 'a' : 'div'} data-i="${esc(cle(x))}" class="nw i${x.i} ${now - x.t < 9e5 ? 'new' : ''} ${x.pop ? 'pop' : ''}"${x.u ? ` target="_blank" rel="noopener" href="${esc(x.u)}"` : ''}>${esc(x.m)}<small><span class="num">${new Date(x.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}</span>${x.s}${x.i && x.r ? `<i class="${x.r}">${x.r === 'off' ? 'Risque off' : 'Risque on'}</i>` : ''}${x.k.map(k => `<em>${k}</em>`).join('')}</small>${x.u ? '</a>' : '</div>'}`) }).join('');
   const fin = !Object.values(F.cur).some(Boolean) && F.L.length, stop = F.vide >= 5 && P.length <= S.nn;
   return html + `<div id="nmore" class="pad dim">${fin ? 'Début de l\'historique des sources.' : stop ? `Rien d'autre jusqu'au ${new Date(h).toLocaleDateString('fr-FR', {day: 'numeric', month: 'long'})}. <button class="lk" data-more="1">Continuer plus loin</button>` : 'Chargement des news plus anciennes…'}</div>`;
 }
@@ -208,18 +242,18 @@ document.addEventListener('click', e => { if (e.target.closest('[data-more]')) {
 document.addEventListener('change', e => { if (e.target.id === 'seas') { S.sea = e.target.value; return render() } if (e.target.id !== 'ndt' || !e.target.value) return; const t = Date.parse(e.target.value); if (!t) return; S.nt = t > Date.now() ? 'live' : 'date'; S.ntv = t; S.nn = 60; render(); haut(); suite() });
 const haut = () => { const n = $('#nl'); if (n) n.scrollTop = 0 };
 const dtl = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) };
-const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['jour', 'Aujourd\'hui'], ['nuit', 'Cette nuit'], ['hier', 'Hier']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label></div>`;
-/* Un seul bloc de news. Direct = flux officiel FinancialJuice en temps réel ; les autres onglets montrent l'historique de toutes les sources au même endroit.
+const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['nuit', 'Cette nuit'], ['hier', 'Hier'], ['fj', 'Flux FJ']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label></div>`;
+/* Un seul bloc de news, toutes les sources mélangées et classées par importance. « Flux FJ » remplace la liste par le flux officiel FinancialJuice à la seconde (non modifiable, donc sans couleurs).
    Le panneau est gardé d'un rendu à l'autre, sinon le flux se rechargerait. */
-const enDirect = () => S.nt === 'live';
-const newsCtl = () => timeTabs() + (enDirect() ? '' : newsTabs() + (S.page === 'NEWS' ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : ''));
+const brut = () => S.nt === 'fj';
+const newsCtl = () => timeTabs() + (brut() ? '' : newsTabs() + (S.page === 'NEWS' ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : ''));
 const newsPn = cls => pn(cls, 'News en direct', newsSub(), `<div id="nctl">${newsCtl()}</div><div class="fj"><iframe id="fj" title="Flash FinancialJuice en temps réel" scrolling="no"></iframe></div><div class="sc" id="nl"></div>`, 'news');
 function newsMode() {
-  const f = $('.fj'); if (!f) return; const v = enDirect(); f.hidden = !v; $('#nl').hidden = v;
-  if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); $('#nst').textContent = v ? 'à la seconde' : 'toutes les sources'; if (v) flash(); showNews();
+  const f = $('.fj'); if (!f) return; const v = brut(); f.hidden = !v; $('#nl').hidden = v;
+  if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); $('#nst').textContent = v ? 'à la seconde' : S.nt === 'live' ? 'en direct' : 'historique'; if (v) flash(); showNews();
 }
 const ugBox = () => `<section id="ug">${urgent()}</section>`;
-const newsTabs = () => tabs('nc', [['', 'Tout'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => '<span id="nst" class="live"></span>';
+const newsTabs = () => tabs('nc', [['', 'Tout'], ['!', 'Importantes'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => '<span id="nst" class="live"></span>';
 
 /* ---------- courbes ---------- */
 let plots = [];
@@ -450,7 +484,7 @@ const news5 = force => { if (force || !document.hidden && Date.now() - tn > (jet
 async function fresh() { if (document.hidden) return; try { const a = await json(`data/status.json?v=${Date.now()}`); if (a.at !== S.D.status?.at) await loadAll() } catch (e) {} }
 async function version() { if (document.hidden) return; try { const v = (await (await fetch('./?x=' + Date.now(), {cache: 'no-store'})).text()).match(/app\.js\?v=(\w+)/)?.[1]; if (v && v !== VER && sessionStorage.vu !== v && Date.now() - act > 3e4) { sessionStorage.vu = v; location.replace(location.pathname + '?v=' + v + location.hash) } } catch (e) {} }
 ['pointerdown', 'keydown', 'scroll'].forEach(e => addEventListener(e, () => { act = Date.now() }, {passive: true}));
-function reveil() { if (document.hidden) { th = Date.now(); return } const abs = Date.now() - th; if (abs < 2e4) return; if (abs > 36e5) { S.news.length = 0; LIVE.cur = {}; LIVE.vide = 0 } th = Date.now(); jt = 2000; const o = js; if (o) { js = null; jet = false; try { o.close() } catch (e) {} } news5(1); FJ.prochain = Math.min(FJ.prochain, Date.now() + 2e3); loadFJ(); fresh(); loadFG(); loadBQ(); version() }
+function reveil() { if (document.hidden) { th = Date.now(); return } const abs = Date.now() - th; if (abs < 2e4) return; if (abs > 36e5) { S.news.length = 0; LIVE.cur = {}; LIVE.vide = 0 } th = Date.now(); jt = 2000; const o = js; if (o) { js = null; jet = false; try { o.close() } catch (e) {} } news5(1); if (Date.now() - FJ.ok > 3e5) FJ.prochain = Math.min(FJ.prochain, Date.now() + 1e3); loadFJ(); fresh(); loadFG(); loadBQ(); version() }
 document.addEventListener('visibilitychange', reveil); addEventListener('pageshow', e => { if (e.persisted) { th = Date.now() - 3e4; reveil() } }); addEventListener('online', () => { th = Date.now() - 3e4; reveil() });
 setInterval(news5, 15e3); loadFJ(); setInterval(loadFJ, 1e4); setInterval(fresh, 12e4); setInterval(version, 18e4); setInterval(react, 6e4); setInterval(loadFG, 3e5); setInterval(() => { if ($('#ses')) $('#ses').innerHTML = sessions() }, 6e4);
 if (PAGES[location.hash.slice(1)]) S.page = location.hash.slice(1);
