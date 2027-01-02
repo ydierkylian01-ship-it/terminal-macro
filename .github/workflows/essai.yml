@@ -1,6 +1,6 @@
 name: Essai des prévisions de banques
 on:
-  push: {branches: [main], paths: [scripts/essai_banques.py]}
+  push: {branches: [main], paths: [scripts/banques.py]}
 permissions: {contents: read}
 jobs:
   essai:
@@ -8,4 +8,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: which pdftotext || (sudo apt-get update -q && sudo apt-get install -yq poppler-utils) >/dev/null
-      - run: python3 scripts/essai_banques.py
+      - run: python3 scripts/banques.py

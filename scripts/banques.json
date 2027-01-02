@@ -1,0 +1,20 @@
+{
+ "_": "Documents publics des banques dont l'adresse change à chaque édition (à mettre à jour ici), anciennes valeurs pour l'historique, et objectifs d'or repris par la presse.",
+ "docs": {
+  "Scotiabank": {"u": "https://www.scotiabank.com/content/dam/scotiabank/sub-brands/scotiabank-economics/english/documents/forecast-tables/forecast20261210.pdf", "at": "2026-12-10"},
+  "BMO": {"u": "https://nesbittburns.bmo.com/delegate/services/file/912105/content", "at": "2026-12-15"},
+  "CIBC": {"u": "https://economics.cibccm.com/cds?flag=E&id=3b561dc9-3e3c-406a-9ee7-f94cf631c442", "at": "2026-11-24"},
+  "Westpac": {"u": "https://library.westpaciq.com.au/content/dam/public/westpaciq/secure/economics/documents/aus/2026/12/WestpacWeekly20261221-20270111.pdf", "at": "2026-12-18"},
+  "Danske Bank": {"u": "https://research.danskebank.com/link/FXForecastUpdate181226/$file/FX_Forecast_Update_181226.pdf", "at": "2026-12-18"}
+ },
+ "avant": [
+  {"b": "MUFG", "at": "2026-11-02", "q": {"USDJPY": {"27Q1": 153, "27Q2": 151, "27Q3": 149}, "EURUSD": {"27Q1": 1.14, "27Q2": 1.16, "27Q3": 1.18}}},
+  {"b": "Danske Bank", "at": "2026-11-19", "q": {"USDJPY": {"27Q4": 154}, "EURUSD": {"27Q4": 1.07}}}
+ ],
+ "presse": [
+  {"b": "JP Morgan", "at": "2026-11-24", "u": "https://financefeeds.com/gold-forecast-2027-goldman-jpmorgan-wgc/", "q": {"GOLD": {"27Q4": 4500}}},
+  {"b": "Goldman Sachs", "at": "2026-11-17", "u": "https://financefeeds.com/gold-forecast-2027-goldman-jpmorgan-wgc/", "q": {"GOLD": {"27Q4": 4650}}},
+  {"b": "UBS", "at": "2026-12-01", "u": "https://www.bbntimes.com/financial/gold-price-forecast-2027-what-goldman-ubs-jpmorgan-and-hsbc-expect", "q": {"GOLD": {"27Q4": 5000}}},
+  {"b": "Morgan Stanley", "at": "2026-11-15", "u": "https://admiralmarkets.com/analytics/traders-blog/gold-price-forecast-december-2026-fed-hike", "q": {"GOLD": {"27Q2": 5000, "27Q4": 5250}}}
+ ]
+}
