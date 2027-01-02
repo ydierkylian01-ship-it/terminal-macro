@@ -19,4 +19,4 @@ Les dates de réunion 2027 sont dans `site/app.js` (`MEET`) : à renouveler fin 
 Information seulement, pas un conseil d'investissement. Projet indépendant.
 
 ## Avis des banques
-`scripts/banques.py` lit une fois par jour les prévisions de change publiées par 9 banques sur leurs sites. Quand une banque change l'adresse de son document (Scotiabank, BMO, CIBC), la mettre à jour dans `scripts/banques.json`.
+`scripts/banques.py` cherche une fois par jour la dernière édition des prévisions de change publiées par les banques sur leurs sites et la lit. Rien à faire à la main : chaque banque a sa propre recherche (page de liste, liste publique ou nom de fichier daté). Si une banque change son site, la page affiche son nom en orange et garde la dernière version connue.

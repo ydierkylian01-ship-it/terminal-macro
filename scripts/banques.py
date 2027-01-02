@@ -229,12 +229,28 @@ def bmo(u=None):
     return {'b': 'BMO', **cfg, 'note': 'moyennes de période', 'q': q}
 
 
+def cibc_doc(titre, genre):
+    """Liste publique des publications de CIBC Economics : le document le plus récent de ce genre."""
+    L = json.loads(doc('https://economics.cibccm.com/api/search?title=' + urllib.parse.quote(titre)))
+    x = max((x for y in L for x in (y if isinstance(y, list) else [y]) if genre in (x.get('ReportType') or '')), key=lambda x: x['PublishedDate'])
+    return f"https://economics.cibccm.com/cds?id={x['PublicationId']}&flag=E", x['PublishedDate'][:10]
+
+
+def cibc_fx():
+    """« Monthly FX Outlook » : les paires que la prévision générale ne donne pas."""
+    (u, at), q, cols = cibc_doc('Monthly FX Outlook', 'Monthly FX Outlook'), {}, []
+    for z in pdf(u):
+        if z.startswith('End of period'):
+            cols = [f'{y}Q{n}' for n, y in re.findall(r"Q([1-4]) ?['‘’`]?(\d\d)\b", z)]
+        k = re.match(r'(\w{3}) ?/ ?(\w{3})\b(.*)', z)
+        if k and cols and k[1] + k[2] in PAIRES and k[1] + k[2] != 'USDCAD' and k[1] + k[2] not in q and len(nums(k[3])) == len(cols) + 1:
+            q[k[1] + k[2]] = dict(zip(cols, nums(k[3])[1:]))
+    return {'b': 'CIBC, stratégie change', 'u': u, 'at': at, 'q': q}
+
+
 def cibc():
-    """Liste publique des publications de CIBC Economics : dernière « Interest rate and FX forecast »."""
-    L = json.loads(doc('https://economics.cibccm.com/api/search?title=' + urllib.parse.quote('FX forecast')))
-    L = [x for y in L for x in (y if isinstance(y, list) else [y])]
-    x = max((x for x in L if 'Exchange Rate Forecast' in (x.get('ReportType') or '')), key=lambda x: x['PublishedDate'])
-    u, q, cols = f"https://economics.cibccm.com/cds?id={x['PublicationId']}&flag=E", {}, []
+    """Dernière « Interest rate and FX forecast », dollar canadien seulement."""
+    (u, at), q, cols = cibc_doc('FX forecast', 'Exchange Rate Forecast'), {}, []
     for z, prec in zip((T := pdf(u)), [''] + T):
         m, y = re.findall(r'(?<![-\w])(Mar|Jun|Sep|Dec)\b', z), re.findall(r'\b20\d\d\b', prec) or re.findall(r'\b20\d\d\b', z)
         if len(m) >= 4 and len(y) >= len(m):
@@ -242,9 +258,7 @@ def cibc():
         k = re.match(r'(\w{3}) ?[-/] ?(\w{3})\b(.*)', z)
         if k and cols and k[1] + k[2] in PAIRES and k[1] + k[2] not in q and len(nums(k[3])) == len(cols) + 1:
             q[k[1] + k[2]] = dict(zip(cols, nums(k[3])[1:]))
-    if not q:
-        print('CIBC texte', [z[:150] for z in T if re.search(r'USD|20\d\d|Mar', z)][:25])
-    return {'b': 'CIBC', 'u': u, 'at': x['PublishedDate'][:10], 'q': q}
+    return {'b': 'CIBC', 'u': u, 'at': at, 'q': q}
 
 
 def banques(ancien):
@@ -261,7 +275,7 @@ def banques(ancien):
         if not h or x['at'] < h[0]['at']:
             h.insert(0, {'at': x['at'], 'q': x['q']})
     for b, f in {'Banque Nationale du Canada': nbc, 'TD': td, 'MUFG': mufg, 'JP Morgan': jpm, 'Danske Bank': lambda: danske(D['Danske Bank']), 'Westpac': lambda: westpac(D['Westpac']),
-                 'Scotiabank': scotia, 'BMO': bmo, 'CIBC': cibc}.items():
+                 'Scotiabank': scotia, 'BMO': bmo, 'CIBC': cibc, 'CIBC, stratégie change': cibc_fx}.items():
         try:
             x = f()
             x['q'] = {p: v for p, v in ((p, {k: n for k, n in v.items() if BORNES[p][0] < n < BORNES[p][1]}) for p, v in x['q'].items()) if v}
