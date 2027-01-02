@@ -242,12 +242,18 @@ document.addEventListener('change', e => { if (e.target.id === 'seas') { S.sea =
 const haut = () => { const n = $('#nl'); if (n) n.scrollTop = 0 };
 const dtl = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) };
 const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['tout', 'Toutes les sources'], ['nuit', 'Cette nuit'], ['hier', 'Hier']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label><a class="ext" href="https://www.financialjuice.com/home" target="_blank" rel="noopener">FinancialJuice ↗</a></div>`;
-const brut = () => S.nt === 'live', flash = () => { const f = $('#fj'); if (f && !f.src) f.src = `https://betafeed.financialjuice.com/widgets/headlines.aspx?wtype=NEWS&mode=Dark&container=fjw&width=100%25&height=${Math.max(300, f.parentNode.clientHeight - 6)}px&backC=121211&fontC=f2ede6&affurl=` };
+/* le widget écrit l'heure de la rédaction, à Londres, sans réglage possible : on affiche l'écart avec l'appareil */
+function decal() {
+  const e = $('#fjh'); if (!e) return; const n = new Date(), lo = new Date(n.toLocaleString('en-US', {timeZone: 'Europe/London'})), me = new Date(n.toLocaleString('en-US')), d = Math.round((me - lo) / 9e5) / 4, h = x => x.toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'});
+  e.hidden = !d; e.innerHTML = `<b>${d > 0 ? '+' : '−'}${String(Math.abs(d)).replace('.', ',')} h</b> pour avoir ton heure : <span class="num">${h(lo)}</span> ici = <span class="num">${h(me)}</span> chez toi`;
+}
+setInterval(decal, 1e4);
+const brut = () => S.nt === 'live', flash = () => { const f = $('#fj'); if (f && !f.src) f.src = `https://betafeed.financialjuice.com/widgets/headlines.aspx?wtype=NEWS&mode=Dark&container=fjw&width=100%25&height=${Math.max(300, f.clientHeight)}px&backC=121211&fontC=f2ede6&affurl=` };
 /* Un seul bloc : « Direct » = FinancialJuice à 10 s ; les autres onglets = toutes les sources, filtrables et classées par importance. Le panneau est gardé d'un rendu à l'autre, sinon le widget se rechargerait. */
 const newsCtl = () => timeTabs() + (brut() ? '' : newsTabs() + (S.page === 'NEWS' ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : ''));
-const newsPn = cls => pn(cls, 'News en direct', newsSub(), `<div id="nctl">${newsCtl()}</div><div class="fj"><iframe id="fj" title="FinancialJuice, news en direct" scrolling="no"></iframe></div><div class="sc" id="nl"></div>`, 'news');
+const newsPn = cls => pn(cls, 'News en direct', newsSub(), `<div id="nctl">${newsCtl()}</div><div class="fj"><p id="fjh"></p><iframe id="fj" title="FinancialJuice, news en direct" scrolling="no"></iframe></div><div class="sc" id="nl"></div>`, 'news');
 function newsMode() {
-  if (!$('#nctl')) return; if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); const v = brut(); $('.fj').hidden = !v; $('#nl').hidden = v; $('#nst').textContent = v ? 'FinancialJuice, heure de Londres' : S.nt === 'tout' ? 'en direct' : 'historique'; if (v) flash(); showNews();
+  if (!$('#nctl')) return; if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); const v = brut(); $('.fj').hidden = !v; $('#nl').hidden = v; $('#nst').textContent = v ? 'FinancialJuice' : S.nt === 'tout' ? 'en direct' : 'historique'; if (v) { flash(); decal() } showNews();
 }
 const ugBox = () => `<section id="ug">${urgent()}</section>`;
 const newsTabs = () => tabs('nc', [['', 'Tout'], ['!', 'Importantes'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => '<span id="nst" class="live"></span>';

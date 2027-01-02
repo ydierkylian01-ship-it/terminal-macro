@@ -80,5 +80,5 @@ footer{padding:8px 18px 22px;color:var(--dim);font-size:12.5px}
 @media(max-width:600px){#pg td,#pg th{padding-inline:5px}#pg th:first-child,#pg td:first-child{padding-left:12px}.sc:has(>table),.bqs{overflow-x:auto}}
 @media(min-width:601px) and (max-width:1000px){main[data-page=COT] .x,main[data-page=BC] .y{display:none}main[data-page=BC] th,main[data-page=BC] td{padding-inline:7px}main[data-page=BC] .ob{width:50px}}
 
-.fj{flex:1;min-height:0;padding:0 6px 6px}.fj iframe{display:block;width:100%;height:100%;border:0;border-radius:10px;color-scheme:normal}
+.fj{flex:1;min-height:0;padding:0 6px 6px;display:flex;flex-direction:column}#fjh{margin:0 10px 8px;font-size:13px;color:var(--dim)}#fjh b{color:var(--a);font-weight:500}#fjh .num{color:var(--ink)}.fj iframe{display:block;width:100%;flex:1;min-height:0;border:0;border-radius:10px;color-scheme:normal}
 @media(max-width:1000px){.fj{height:540px;flex:none}.plein .fj{height:calc(100vh - 230px);min-height:480px}}
