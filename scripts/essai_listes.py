@@ -2,22 +2,11 @@
 import re, urllib.parse, sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 import banques as B
-for u in ('https://www.scotiabank.com/ca/en/about/economics/economics-publications.global-outlook-and-forecast-tables.html',
-          'https://www.scotiabank.com/ca/en/about/economics/forecast-snapshot.html',
-          'https://economics.bmo.com/', 'https://economics.bmo.com/en/publications/',
-          'https://economics.bmo.com/publications/detail/d730831e-53ea-43a5-80ed-c536d458d773/',
-          'https://economics.cibccm.com/', 'https://economics.cibccm.com/economicsweb/',
-          'https://woodgundyadvisors.cibc.com/the-green-financial-group/latest-news-research'):
-    print('\n=====', u)
-    try:
-        h = B.doc(u).decode('utf8', 'replace')
-    except Exception as e:
-        print('ERREUR', repr(e)); continue
-    print(len(h), '| titre', B.txt((re.findall(r'<title.*?</title>', h, re.S) or [''])[0])[:100])
-    n = 0
-    for m in re.finditer(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', h, re.S):
-        t = B.txt(m[2])
-        if re.search(r'forecast|rates? scenario|foreign ex|\bfx\b|perspectives|monthly|cds\?|delegate|media/pdf|publications', m[1] + ' ' + t, re.I) and n < 40:
-            print('  ', m[1][:200], '|', t[:90]); n += 1
-    print('  bruts', sorted(set(re.findall(r'[^"\'\s<>]*(?:forecast\d{8}\.pdf|delegate/services/file/\d+/content|cds\?[^"\'\s<>]{10,90}|media/pdf/[^"\'\s<>]+|/api/[^"\'\s<>]{3,80})', h)))[:25])
-    print('  scripts', re.findall(r'<script[^>]+src="([^"]+)"', h)[:12])
+h = B.doc('https://economics.cibccm.com/').decode('utf8', 'replace')
+print('\n===== cibc'); print(B.txt(re.sub(r'<(script|style).*?</\1>', '', h, flags=re.S))[:600]); print(re.findall(r'<base[^>]*>', h))
+print('ROBOTS', B.lire('https://economics.cibccm.com/robots.txt').decode('utf8', 'replace')[:500])
+m = re.search(r'src="(main\.[^"]+\.js)"', h)[1]
+j = B.doc('https://economics.cibccm.com/' + m).decode('utf8', 'replace'); print(len(j))
+print('urls', sorted(set(re.findall(r'["`\'](https?://[^"`\'\s]{5,150})["`\']', j)))[:40])
+for x in sorted(set(re.findall(r'.{90}(?:\.get\(|\.post\(|apiUrl|baseUrl|/cds|/api/|Url:).{160}', j)))[:45]: print('  >', x)
+print('===== robots nesbitt'); print(B.lire('https://nesbittburns.bmo.com/robots.txt').decode('utf8', 'replace')[:600])
