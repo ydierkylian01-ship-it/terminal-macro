@@ -10,7 +10,7 @@ concurrency: {group: pages, cancel-in-progress: false}
 jobs:
   site:
     runs-on: ubuntu-latest
-    environment: {name: github-pages, url: '${{ steps.d.outputs.page_url }}'}
+    environment: {name: github-pages, url: '${{ steps.d1.outputs.page_url || steps.d2.outputs.page_url || steps.d3.outputs.page_url }}'}
     env:
       SITE_URL: https://ydierkylian01-ship-it.github.io/terminal-macro
     steps:
@@ -29,7 +29,24 @@ jobs:
             git add sauvegarde && git commit -m "Archive des surprises [skip ci]" && git pull --rebase && git push || echo "archive non enregistrée"
           fi
       - uses: actions/configure-pages@v5
+      # Le nom change à chaque relance : sinon « Relancer les tâches » trouve deux fichiers du même nom et échoue
       - uses: actions/upload-pages-artifact@v3
-        with: {path: site}
-      - id: d
+        with: {path: site, name: 'site-${{ github.run_attempt }}'}
+      # GitHub rate parfois la publication (fichier introuvable juste après l'envoi) : trois essais avant de signaler un échec
+      - id: d1
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+        with: {artifact_name: 'essai-${{ github.run_attempt }}'}
+      - if: steps.d1.outcome == 'failure'
+        run: sleep 30
+      - id: d2
+        if: steps.d1.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        with: {artifact_name: 'site-${{ github.run_attempt }}'}
+      - if: steps.d2.outcome == 'failure'
+        run: sleep 120
+      - id: d3
+        if: steps.d2.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        with: {artifact_name: 'site-${{ github.run_attempt }}'}
