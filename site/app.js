@@ -253,7 +253,7 @@ const brut = () => S.nt === 'live', flash = () => { const f = $('#fj'); if (f &&
 const newsCtl = () => timeTabs() + (brut() ? '' : newsTabs() + (S.page === 'NEWS' ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : ''));
 const newsPn = cls => pn(cls, 'News en direct', newsSub(), `<div id="nctl">${newsCtl()}</div><div class="fj"><p id="fjh"></p><iframe id="fj" title="FinancialJuice, news en direct" scrolling="no"></iframe></div><div class="sc" id="nl"></div>`, 'news');
 function newsMode() {
-  if (!$('#nctl')) return; if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); const v = brut(); $('.fj').hidden = !v; $('#nl').hidden = v; $('#nst').textContent = v ? 'FinancialJuice' : S.nt === 'tout' ? 'en direct' : 'historique'; if (v) { flash(); decal() } showNews();
+  if (!$('#nctl')) return; if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); const v = brut(); $('.fj').hidden = !v; $('#nl').hidden = v; $('#nst').textContent = v ? 'FinancialJuice' : S.nt === 'tout' ? 'en direct' : 'historique'; if (v) { decal(); flash() } showNews();
 }
 const ugBox = () => `<section id="ug">${urgent()}</section>`;
 const newsTabs = () => tabs('nc', [['', 'Tout'], ['!', 'Importantes'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => '<span id="nst" class="live"></span>';
