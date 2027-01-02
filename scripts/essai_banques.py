@@ -13,6 +13,7 @@ U = {'nbc': 'https://www.nbc.ca/content/dam/bnc/taux-analyses/analyse-eco/mensue
 def go(u):
     return urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=60)
 for k, u in U.items():
+    if k not in ('scotia', 'cibc', 'mufg', 'td'): continue
     print('\n=====', k, u)
     try:
         b = urllib.parse.urlsplit(u); rp = urllib.robotparser.RobotFileParser()
@@ -29,6 +30,20 @@ for k, u in U.items():
         else:
             t = re.sub(r'<(script|style).*?</\1>', '', d.decode('utf8', 'replace'), flags=re.S); t = html.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'</tr>|<br ?/?>|</p>|</h\d>', '\n', t)))
         L = [re.sub(r' {3,}', '  ', x).strip() for x in t.splitlines()]; L = [x for x in L if x]
+        if k == 'scotia':
+            for i, x in enumerate(L):
+                if re.search(r'(EUR|USD|GBP|AUD|NZD|CAD|JPY|CHF)[A-Z]{3}\b.*\d|FX Rate|Q[1-4]', x): print(i, '|', x[:230])
+            continue
+        if k == 'cibc':
+            print('\n'.join(L[20:44])); continue
+        if k == 'mufg':
+            print(' ~ '.join(L[14:130])); continue
+        if k == 'td':
+            h = d.decode('utf8', 'replace')
+            for m in re.finditer(r'<tr.*?</tr>', h, re.S):
+                c = [re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', z))).strip() for z in re.findall(r'<t[dh].*?</t[dh]>', m[0], re.S)]
+                if re.search(r'per (EUR|USD|GBP|CAD|CHF|AUD|NZD)|USD per|gold|crude|Foreign Ex|Q1', ' '.join(c), re.I): print(c)
+            print(re.findall(r'F: Forecast by TD[^<]{0,140}', h)[:8]); continue
         n = 0
         for i, x in enumerate(L):
             if re.search(r'(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|Euro|Yen|Pound|Franc|Dollar).*\d\.?\d.*\d\.\d|\b[1-4]Q2[678]|Q[1-4][ -]*(20)?2[678]|(Mar|Jun|Sep|Dec)[–-]2[678]|26Q4f|forecast.*202[67]|^(December|January|November) \d+, 202', x) and n < 75:
