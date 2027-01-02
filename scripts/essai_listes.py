@@ -1,13 +1,14 @@
-"""Essai : liste publique de la CIBC."""
-import re, sys, os
+"""Essai : listes publiques de la CIBC."""
+import re, sys, os, json
 sys.path.insert(0, os.path.dirname(__file__))
 import banques as B
-print('\n===== cibc')
-S = 'https://economics.cibccm.com/'
-h = B.doc(S).decode('utf8', 'replace'); rt = B.doc(S + re.search(r'runtime\.[^"]+\.js', h)[0]).decode(); mj = B.doc(S + re.search(r'main\.[^"]+\.js', h)[0]).decode('utf8', 'replace')
-T = {'main': mj}
-for a, b in re.findall(r'(\d{3}):"([0-9a-f]{16})"', rt)[:12]:
-    T[a] = B.doc(f'{S}{a}.{b}.js').decode('utf8', 'replace')
-for a, j in T.items():
-    for m in re.finditer(r'(?:http|httpClient|_http)\.(?:get|post)\(', j): print(a, '>', j[max(0, m.start() - 130):m.end() + 190].replace('\n', ' '))
-    print(a, 'chemins', sorted(set(re.findall(r'"(/[A-Za-z][A-Za-z/?=&]{2,50})"', j)))[:40])
+S = 'https://economics.cibccm.com/api'
+for p in ('/home/fx', '/ficc/publications', '/home/forecastReport?type=FX', '/search?title=forecast'):
+    try: r = B.doc(S + p).decode('utf8', 'replace')
+    except Exception as e: print('\n=====', p, repr(e)); continue
+    print('\n=====', p, len(r)); 
+    try: d = json.loads(r)
+    except ValueError: print(r[:300]); continue
+    L = d if isinstance(d, list) else [d]; L = [x for y in L for x in (y if isinstance(y, list) else [y])]
+    print(len(L), json.dumps(L[:1])[:900])
+    for x in L[:45]: print('  ', json.dumps({k: v for k, v in x.items() if v and len(str(v)) < 90} if isinstance(x, dict) else x)[:420])
