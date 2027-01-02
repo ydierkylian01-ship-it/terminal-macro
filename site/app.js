@@ -134,7 +134,7 @@ const evTabs = () => tabs('ct', [['next', 'À venir'], ['pub', 'Publiées']], S.
 function patchCal() { buildCal(); const c = $('#cal'); if (c) { const y = c.scrollTop; c.innerHTML = evList(S.page === 'CAL') + evNote; c.scrollTop = y; S.ev.forEach(o => o.pop = 0) } if ($('#nx')) $('#nx').innerHTML = nextEv(); if ($('#nl')) showNews() }
 
 const dataNews = () => (S.ev || []).filter(o => o.a != null && o.t < Date.now() && o.t > Date.now() - 6048e5 && (o.hi || o.ff && o.f != null)).map(o => ({t: o.t, s: 'Data', data: 1, hi: o.hi, m: o.n, k: [o.c], o}));
-/* FinancialJuice a fermé son RSS public le 31/12/2026 (API payante) et son widget gratuit a près de 2 h de retard : on garde seulement un lien vers leur site. */
+/* FinancialJuice a fermé son RSS public le 31/12/2026. Leur nouveau widget officiel, gratuit et prévu pour les sites, a 10 s de retard : c'est l'onglet « Direct ». Il vient d'un autre site, donc on ne peut ni lire ni colorer ses titres. */
 try { localStorage.removeItem('fj'); localStorage.removeItem('fjq') } catch (e) {}
 const liveNews = () => (!has('ilive') ? [] : (S.D.ilive.news || []).map(x => ({t: Date.parse(x[0]), s: 'investingLive', m: x[1], u: x[2], k: Object.keys(TAG).filter(k => TAG[k].test(x[1]))})));
 /* Un fil = des titres + un curseur par source. Une source bavarde remonte moins loin : on n'affiche que jusqu'à l'horizon où toutes sont chargées, sinon il y aurait des trous. */
@@ -212,6 +212,7 @@ function react() {
 const cle = x => x.id || x.u || x.m + x.t;
 const jour = t => { const k = new Date(t).toDateString(), n = Date.now(); return (k === new Date(n).toDateString() ? 'Aujourd\'hui, ' : k === new Date(n - 864e5).toDateString() ? 'Hier, ' : '') + new Date(t).toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'}) };
 function newsList() {
+  if (brut()) return '';
   const F = leFil(), P = picked(F), l = P.slice(0, S.nn), now = Date.now(), h = horizon(F); let day = '';
   if (!l.length && S.ne) return '<div class="pad dim">Fil de news indisponible pour le moment.</div>';
   const html = l.map(x => { const k = new Date(x.t).toDateString(), sep = k !== day ? `<div class="day">${jour(x.t)}</div>` : ''; day = k; return sep + (x.data ? `<div data-i="${esc(cle(x))}" class="nw dt i${x.i} ${now - x.t < 9e5 ? 'new' : ''}">${esc(x.m)} : <b class="num am">${val(x.o, x.o.a)}</b> <span class="dim">${x.o.f != null ? `attendu${x.o.src === 'flux' ? '*' : ''} ${val(x.o, x.o.f)}, ` : ''}précédent ${val(x.o, x.o.p)}${verdict(x.o) ? ' · ' + verdict(x.o).replace(/<[^>]+>/g, '') : ''}</span><small><span class="num">${evTime(x.o)}</span><b>Résultat</b><em>${x.k[0]}</em></small></div>` : `<${x.u ? 'a' : 'div'} data-i="${esc(cle(x))}" class="nw i${x.i} ${now - x.t < 9e5 ? 'new' : ''} ${x.pop ? 'pop' : ''}"${x.u ? ` target="_blank" rel="noopener" href="${esc(x.u)}"` : ''}>${esc(x.m)}<small><span class="num">${new Date(x.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}</span>${x.s}${x.i && x.r ? `<i class="${x.r}">${x.r === 'off' ? 'Risque off' : 'Risque on'}</i>` : ''}${x.k.map(k => `<em>${k}</em>`).join('')}</small>${x.u ? '</a>' : '</div>'}`) }).join('');
@@ -231,15 +232,16 @@ function suite() {
 }
 addEventListener('scroll', () => { clearTimeout(suite.t); suite.t = setTimeout(suite, 60) }, {capture: true, passive: true});
 document.addEventListener('click', e => { if (e.target.closest('[data-more]')) { const F = leFil(); F.vide = 0; F.err = 0; showNews() } });
-document.addEventListener('change', e => { if (e.target.id === 'seas') { S.sea = e.target.value; return render() } if (e.target.id !== 'ndt' || !e.target.value) return; const t = Date.parse(e.target.value); if (!t) return; S.nt = t > Date.now() ? 'live' : 'date'; S.ntv = t; S.nn = 60; render(); haut(); suite() });
+document.addEventListener('change', e => { if (e.target.id === 'seas') { S.sea = e.target.value; return render() } if (e.target.id !== 'ndt' || !e.target.value) return; const t = Date.parse(e.target.value); if (!t) return; S.nt = t > Date.now() ? 'tout' : 'date'; S.ntv = t; S.nn = 60; render(); haut(); suite() });
 const haut = () => { const n = $('#nl'); if (n) n.scrollTop = 0 };
 const dtl = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) };
-const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['nuit', 'Cette nuit'], ['hier', 'Hier']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label><a class="ext" href="https://www.financialjuice.com/home" target="_blank" rel="noopener">FinancialJuice ↗</a></div>`;
-/* Un seul bloc de news, toutes les sources mélangées et classées par importance. */
-const newsCtl = () => timeTabs() + newsTabs() + (S.page === 'NEWS' ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : '');
-const newsPn = cls => pn(cls, 'News en direct', newsSub(), `<div id="nctl">${newsCtl()}</div><div class="sc" id="nl"></div>`, 'news');
+const timeTabs = () => `<div class="tb tm">${[['live', 'Direct'], ['tout', 'Toutes les sources'], ['nuit', 'Cette nuit'], ['hier', 'Hier']].map(([v, t]) => `<button data-k="nt" data-v="${v}" class="${S.nt === v ? 'on' : ''}">${t}</button>`).join('')}<label class="${S.nt === 'date' ? 'on' : ''}">Remonter au <input type="datetime-local" id="ndt" max="${dtl(Date.now())}" value="${S.nt === 'date' ? dtl(S.ntv) : ''}"></label><a class="ext" href="https://www.financialjuice.com/home" target="_blank" rel="noopener">FinancialJuice ↗</a></div>`;
+const brut = () => S.nt === 'live', flash = () => { const f = $('#fj'); if (f && !f.src) f.src = `https://betafeed.financialjuice.com/widgets/headlines.aspx?wtype=NEWS&mode=Dark&container=fjw&width=100%25&height=${Math.max(300, f.parentNode.clientHeight - 6)}px&backC=121211&fontC=f2ede6&affurl=` };
+/* Un seul bloc : « Direct » = FinancialJuice à 10 s ; les autres onglets = toutes les sources, filtrables et classées par importance. Le panneau est gardé d'un rendu à l'autre, sinon le widget se rechargerait. */
+const newsCtl = () => timeTabs() + (brut() ? '' : newsTabs() + (S.page === 'NEWS' ? tabs('nf', [['1', 'Macro et géopolitique'], ['0', 'Tout']], S.nf ? '1' : '0') : ''));
+const newsPn = cls => pn(cls, 'News en direct', newsSub(), `<div id="nctl">${newsCtl()}</div><div class="fj"><iframe id="fj" title="FinancialJuice, news en direct" scrolling="no"></iframe></div><div class="sc" id="nl"></div>`, 'news');
 function newsMode() {
-  if (!$('#nctl')) return; if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); $('#nst').textContent = S.nt === 'live' ? 'en direct' : 'historique'; showNews();
+  if (!$('#nctl')) return; if (document.activeElement?.id !== 'ndt') $('#nctl').innerHTML = newsCtl(); const v = brut(); $('.fj').hidden = !v; $('#nl').hidden = v; $('#nst').textContent = v ? 'FinancialJuice, heure de Londres' : S.nt === 'tout' ? 'en direct' : 'historique'; if (v) flash(); showNews();
 }
 const ugBox = () => `<section id="ug">${urgent()}</section>`;
 const newsTabs = () => tabs('nc', [['', 'Tout'], ['!', 'Importantes'], ...Object.keys(TAG).map(k => [k, k])], S.nc, 1), newsSub = () => '<span id="nst" class="live"></span>';
