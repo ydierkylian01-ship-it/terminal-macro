@@ -3,9 +3,11 @@ import re, sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 import banques as B
 print('\n===== cibc')
-h = B.doc('https://economics.cibccm.com/').decode('utf8', 'replace')
-J = {n: B.doc('https://economics.cibccm.com/' + n).decode('utf8', 'replace') for n in re.findall(r'src="((?:main|runtime)\.[^"]+\.js)"', h)}
-r = next(v for k, v in J.items() if k.startswith('runtime')); print(r[:1500])
-for n, j in J.items():
-    for m in re.finditer(r'api_Url|report_Url|apiUrl', j): print(n[:8], '>', re.sub(r'\s+', ' ', j[max(0, m.start() - 160):m.end() + 260]))
-    print('routes', re.findall(r'path:"([^"]{2,60})"', j)[:40])
+S = 'https://economics.cibccm.com/'
+h = B.doc(S).decode('utf8', 'replace'); rt = B.doc(S + re.search(r'runtime\.[^"]+\.js', h)[0]).decode(); mj = B.doc(S + re.search(r'main\.[^"]+\.js', h)[0]).decode('utf8', 'replace')
+print('env', B.doc(S + 'assets/config/env.json').decode()[:900])
+for m in re.finditer(r'this\.api_url\s*\+\s*"[^"]+"', mj): print('main >', mj[max(0, m.start() - 200):m.end() + 160].replace('\n', ' '))
+for a, b in re.findall(r'(\d{3}):"([0-9a-f]{16})"', rt)[:12]:
+    try: j = B.doc(f'{S}{a}.{b}.js').decode('utf8', 'replace')
+    except Exception as e: print(a, repr(e)); continue
+    for m in re.finditer(r'api_url\s*\+\s*"[^"]+"|api_Url\s*\+\s*"[^"]+"', j): print(a, '>', j[max(0, m.start() - 170):m.end() + 130].replace('\n', ' '))
