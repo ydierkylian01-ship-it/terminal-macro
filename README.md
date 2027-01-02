@@ -17,3 +17,6 @@ Sources : BCE, BRI, OCDE, Eurostat, CFTC, Trésor américain, Fed (FRED), Banque
 Les dates de réunion 2027 sont dans `site/app.js` (`MEET`) : à renouveler fin 2027.
 
 Information seulement, pas un conseil d'investissement. Projet indépendant.
+
+## Avis des banques
+`scripts/banques.py` lit une fois par jour les prévisions de change publiées par 9 banques sur leurs sites. Quand une banque change l'adresse de son document (Scotiabank, BMO, CIBC), la mettre à jour dans `scripts/banques.json`.
