@@ -10,8 +10,12 @@ def t(n, f):
         x = f(); print(x['b'], x['at'], x['u'][-70:])
         for p, v in x['q'].items(): print('   ', p, v)
     except Exception as e: print('ERREUR', repr(e))
-t('Scotia, dernière', B.scotia); t('Scotia, janvier 2026', lambda: B.scotia('https://www.scotiabank.com/content/dam/scotiabank/sub-brands/scotiabank-economics/english/documents/forecast-tables/forecast20260115.pdf'))
-t('BMO, dernière', B.bmo); t('BMO, janvier 2026', lambda: B.bmo('https://nesbittburns.bmo.com/delegate/services/file/786903/content'))
+t('BMO, janvier 2026', lambda: B.bmo('https://nesbittburns.bmo.com/delegate/services/file/786903/content')); t('BMO', B.bmo)
 t('CIBC', B.cibc)
-t('Westpac vu le 9/12', lambda: B.westpac(W, date(2026, 12, 9))); t('Westpac vu le 16/12', lambda: B.westpac(W, date(2026, 12, 16)))
-t('Danske vu le 21/12', lambda: B.danske(K, date(2026, 12, 21)))
+print('\n===== CIBC FX Outlook')
+import json, re, urllib.parse
+L = json.loads(B.doc('https://economics.cibccm.com/api/search?title=' + urllib.parse.quote('Monthly FX Outlook'))); L = [x for y in L for x in (y if isinstance(y, list) else [y])]
+L = sorted((x for x in L if 'FX' in (x.get('ReportType') or '')), key=lambda x: x['PublishedDate'])[::-1]
+print([(x['PublishedDate'][:10], x['ReportType'], x['Title']) for x in L][:8])
+T = B.pdf(f"https://economics.cibccm.com/cds?id={L[0]['PublicationId']}&flag=E")
+print('\n'.join(f'{i}| {re.sub(" {3,}", "   ", z)[:190]}' for i, z in enumerate(T) if re.search(r'[A-Z]{3} ?[/-]? ?[A-Z]{3}.*\d\.?\d* .*\d|Q[1-4]|Spot|Mar.*Jun', z))[:4500])

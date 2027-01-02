@@ -217,7 +217,8 @@ def bmo(u=None):
             cols.append(f'{an % 100}{m}')
             continue
         n = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split().index(m) + 1
-        an, prec = an + (n < prec), n
+        # une édition de janvier commence par décembre de l'année d'avant
+        an, prec = an + (n < prec) - (not prec and n > int(cfg['at'][5:7])), n
         cols.append(f'{an % 100}Q{n // 3}' if n % 3 == 0 else None)
     for x in L[e:e + 45]:
         for p, r in {'USDCAD': r'C\$/US\$|C\$ per US\$|^\(?C\$\)?\s', 'USDJPY': r'¥/US\$|^Japanese Yen', 'EURUSD': r'^Euro¹', 'GBPUSD': r'^U\.K\. Pound¹', 'USDCHF': r'^Swiss Franc', 'AUDUSD': r'^Australian Dollar¹', 'NZDUSD': r'^New Zealand Dollar¹'}.items():
@@ -235,7 +236,7 @@ def cibc():
     x = max((x for x in L if 'Exchange Rate Forecast' in (x.get('ReportType') or '')), key=lambda x: x['PublishedDate'])
     u, q, cols = f"https://economics.cibccm.com/cds?id={x['PublicationId']}&flag=E", {}, []
     for z, prec in zip((T := pdf(u)), [''] + T):
-        m, y = re.findall(r'\b(Mar|Jun|Sep|Dec)\b', z), re.findall(r'\b20\d\d\b', prec) or re.findall(r'\b20\d\d\b', z)
+        m, y = re.findall(r'(?<![-\w])(Mar|Jun|Sep|Dec)\b', z), re.findall(r'\b20\d\d\b', prec) or re.findall(r'\b20\d\d\b', z)
         if len(m) >= 4 and len(y) >= len(m):
             cols = [f'{a[2:]}Q{("Mar", "Jun", "Sep", "Dec").index(b) + 1}' for a, b in zip(y[-len(m):], m)]
         k = re.match(r'(\w{3}) ?[-/] ?(\w{3})\b(.*)', z)
@@ -254,7 +255,11 @@ def banques(ancien):
         # une adresse trouvée automatiquement est gardée d'un jour à l'autre
         if out.get(b, {}).get('at', '') > D[b]['at']:
             D[b] = {'u': out[b]['u'], 'at': out[b]['at']}
-    hist = ancien.get('hist') or {x['b']: [{'at': x['at'], 'q': x['q']}] for x in C['avant']}
+    hist = ancien.get('hist') or {}
+    for x in C['avant']:
+        h = hist.setdefault(x['b'], [])
+        if not h or x['at'] < h[0]['at']:
+            h.insert(0, {'at': x['at'], 'q': x['q']})
     for b, f in {'Banque Nationale du Canada': nbc, 'TD': td, 'MUFG': mufg, 'JP Morgan': jpm, 'Danske Bank': lambda: danske(D['Danske Bank']), 'Westpac': lambda: westpac(D['Westpac']),
                  'Scotiabank': scotia, 'BMO': bmo, 'CIBC': cibc}.items():
         try:
