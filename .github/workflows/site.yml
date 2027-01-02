@@ -36,7 +36,7 @@ jobs:
       - id: d1
         uses: actions/deploy-pages@v4
         continue-on-error: true
-        with: {artifact_name: 'essai-${{ github.run_attempt }}'}
+        with: {artifact_name: 'site-${{ github.run_attempt }}'}
       - if: steps.d1.outcome == 'failure'
         run: sleep 30
       - id: d2
