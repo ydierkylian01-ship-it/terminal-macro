@@ -147,7 +147,41 @@ def cot():
         o[COT[r['c']]].append([r['d'][:10], int(r['l']), int(r['s']), int(r['o'])])
     if len(o) < 8:
         raise ValueError('COT incomplet')
-    return {'source': 'CFTC, rapport Legacy, futures seuls', 'data': o}
+    return {'source': 'CFTC, rapport Legacy, futures seuls', 'data': o, **acteurs()}
+
+
+def acteurs():
+    """Rapports détaillés : fonds à effet de levier et gestionnaires d'actifs (devises, indices, bitcoin), fonds spéculatifs (matières premières)."""
+    lev, am, lim = defaultdict(list), defaultdict(list), TODAY - timedelta(days=1096)
+    for ds, ch, mp in (('gpe5-46if', 'lev_money_positions_long as l,lev_money_positions_short as s,asset_mgr_positions_long as al,asset_mgr_positions_short as as_', ('EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD', 'USD', 'SP500', 'NASDAQ', 'BTC')),
+                       ('72hh-3qpy', 'm_money_positions_long_all as l,m_money_positions_short_all as s', ('GOLD', 'SILVER', 'COPPER', 'WTI'))):
+        q = urllib.parse.urlencode({'$select': 'cftc_contract_market_code as c,report_date_as_yyyy_mm_dd as d,open_interest_all as o,' + ch,
+                                    '$where': 'cftc_contract_market_code in(' + ','.join(f"'{k}'" for k, v in COT.items() if v in mp) + f") and report_date_as_yyyy_mm_dd>'{lim}'", '$order': 'd', '$limit': '9000'})
+        try:
+            for x in json.loads(get(f'https://publicreporting.cftc.gov/resource/{ds}.json?' + q)):
+                k = COT[x['c']]
+                if 'l' in x and 's' in x:
+                    lev[k].append([x['d'][:10], int(x['l']), int(x['s']), int(x['o'])])
+                if 'al' in x and 'as_' in x:
+                    am[k].append([x['d'][:10], int(x['al']), int(x['as_']), int(x['o'])])
+        except Exception as e:
+            print('COT détaillé', ds, repr(e))
+    return {'lev': lev, 'am': am}
+
+
+def banks():
+    import hashlib
+    import banques as B
+    here = os.path.dirname(os.path.abspath(__file__))
+    v = hashlib.md5(b''.join(open(f'{here}/{n}', 'rb').read() for n in ('banques.py', 'banques.json'))).hexdigest()[:10]
+    try:
+        old = json.loads(get(f'{SITE}/data/banks.json?x={int(time.time())}', 30, 1))
+    except Exception:
+        old = {}
+    # une lecture par jour, sauf si la liste des documents vient de changer
+    if old.get('v') == v and datetime.now(timezone.utc) - datetime.fromisoformat(old['lu'].replace('Z', '+00:00')) < timedelta(hours=20):
+        return old
+    return B.banques(old) | {'v': v, 'lu': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}'}
 
 
 def cal():
@@ -597,8 +631,8 @@ def eco():
 
 os.makedirs(OUT, exist_ok=True)
 status = {}
-TTL = dict(fx=170, season=170, rates=170, macro=170, cot=170, surp=170, us=110, vix=50, cal=50, odds=50, eco=50)
-for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive, odds=odds, eco=eco).items():
+TTL = dict(fx=170, season=170, rates=170, macro=170, cot=170, surp=170, us=110, vix=50, cal=50, odds=50, eco=50, banks=170)
+for name, fn in dict(fx=fx, season=season, rates=rates, macro=macro, cot=cot, cal=cal, us=us, vix=vix, surp=surp, ilive=ilive, odds=odds, eco=eco, banks=banks).items():
     p = f'{OUT}/{name}.json'
     # passages rapprochés : on ne redemande une source que si sa dernière lecture est assez ancienne
     if TTL.get(name) and os.environ.get('GITHUB_EVENT_NAME') == 'schedule':

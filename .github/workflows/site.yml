@@ -16,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 100}
+      - run: which pdftotext || (sudo apt-get update -q && sudo apt-get install -yq poppler-utils) >/dev/null
       - run: python3 scripts/fetch.py
       - uses: actions/upload-artifact@v4
         with: {name: data, path: site/data, retention-days: 1}
