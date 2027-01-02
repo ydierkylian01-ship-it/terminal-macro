@@ -137,11 +137,11 @@ def jpm():
     return {'b': 'JP Morgan', 'at': at or str(jour(re.search(r'(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, 20\d\d', txt(h))[0])), 'u': u, 'q': q}
 
 
-def danske(cfg):
-    """Mise à jour mensuelle, nom de fichier daté : on regarde aujourd'hui et hier, sinon la dernière connue."""
-    for j in (0, 1):
-        d = date.today() - timedelta(days=j)
-        if d.weekday() < 5 and str(d) > cfg['at']:
+def danske(cfg, auj=None):
+    """Mise à jour mensuelle, nom de fichier daté : on regarde les derniers jours ouvrés, sinon la dernière connue."""
+    for j in range(6):
+        d = (auj or date.today()) - timedelta(days=j)
+        if d.weekday() < 5 and (d - date.fromisoformat(cfg['at'])).days > 14:
             try:
                 u = f'https://research.danskebank.com/link/FXForecastUpdate{d:%d%m%y}/$file/FX_Forecast_Update_{d:%d%m%y}.pdf'
                 L, cfg = pdf(u), {'u': u, 'at': str(d)}
@@ -159,12 +159,13 @@ def danske(cfg):
     return {'b': 'Danske Bank', **cfg, 'note': 'à 3, 6 et 12 mois', 'q': q}
 
 
-def westpac(cfg):
+def westpac(cfg, auj=None):
     """Hebdomadaire du lundi."""
-    L, lundi = None, date.today() - timedelta(days=date.today().weekday())
+    auj = auj or date.today()
+    L, lundi = None, auj - timedelta(days=auj.weekday())
     for s in (1, 0, -1):
         d = lundi + timedelta(days=7 * s)
-        if str(d) > cfg['at'] and d - timedelta(days=3) <= date.today() and (d - date.fromisoformat(cfg['at'])).days > 5:
+        if str(d) > cfg['at'] and d - timedelta(days=3) <= auj and (d - date.fromisoformat(cfg['at'])).days > 5:
             try:
                 u = f'https://library.westpaciq.com.au/content/dam/public/westpaciq/secure/economics/documents/aus/{d:%Y/%m}/WestpacWeekly{d:%Y%m%d}.pdf'
                 L, cfg = pdf(u), {'u': u, 'at': str(d - timedelta(days=3))}
@@ -182,18 +183,32 @@ def westpac(cfg):
     return {'b': 'Westpac', **cfg, 'q': q}
 
 
-def scotia(cfg):
-    L, q, fin = pdf(cfg['u']), {}, int(cfg['at'][:4]) + 2
-    cols = [f'{(fin * 4 + 3 - i) // 4 % 100}Q{(fin * 4 + 3 - i) % 4 + 1}' for i in range(12, -1, -1)]
+def scotia(u=None):
+    """La page « Forecast Snapshot » pointe toujours vers le dernier tableau."""
+    if not u:
+        h = page('https://www.scotiabank.com/ca/en/about/economics/forecast-snapshot.html')
+        u = 'https://www.scotiabank.com' + max(re.findall(r'/content/dam/[^"]+/forecast-tables/forecast\d{8}\.pdf', h), key=lambda x: x[-12:])
+    a, L, q, cols = datetime.strptime(u[-12:-4], '%Y%m%d').date(), pdf(u), {}, []
     for x in L:
+        c = re.findall(r'\bQ([1-4])([ef]?)(?![\d-])', x)
+        if len(c) >= 9 and any(f == 'f' for _, f in c):
+            # première colonne prévue : trimestre en cours, ou le précédent si le document sort en tout début de trimestre
+            k = next(i for i, (_, f) in enumerate(c) if f == 'f')
+            base = next((n for n in (0, -1, 1) if trim(a, n)[3] == c[k][0]), None)
+            cols = [trim(a, base + i - k) for i in range(len(c))] if base is not None else []
         m = re.search(r'\((\w{6})\)(.*)', x)
-        if m and m[1] in PAIRES and len(nums(m[2])) == 13:
+        if m and m[1] in PAIRES and cols and len(nums(m[2])) == len(cols):
             q[m[1]] = dict(zip(cols, nums(m[2])))
-    return {'b': 'Scotiabank', **cfg, 'q': q}
+    return {'b': 'Scotiabank', 'u': u, 'at': str(a), 'q': q}
 
 
-def bmo(cfg):
-    L, q = pdf(cfg['u']), {}
+def bmo(u=None):
+    """« Rates Scenario » : lien pris dans la page Publications du réseau BMO Nesbitt Burns, date lue dans le document."""
+    if not u:
+        h = page('https://nesbittburns.bmo.com/Prabhjit.Boparai/publications')
+        u = 'https://nesbittburns.bmo.com' + re.search(r'href="(/delegate/services/file/\d+/content)"[^>]*aria-label="Rates Scenario"', h)[1]
+    L, q = pdf(u), {}
+    cfg = {'u': u, 'at': str(jour(next(m[1] for m in (re.search(r'Rates Scenario for (\w+ \d{1,2}, 20\d\d)', x) for x in L) if m)))}
     i = next(i for i, x in enumerate(L) if 'Foreign Exchange Forecasts' in x)
     e = next(j for j in range(i, i + 12) if re.match(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s', L[j]))
     c, an, prec, cols = L[e].split(), int(cfg['at'][:4]), 0, []
@@ -210,23 +225,25 @@ def bmo(cfg):
                 v = nums(re.sub(r'^.*?¹|US\$¹?', '', x))
                 if len(v) == len(cols):
                     q[p] = {k: n for k, n in zip(cols, v) if k}
-    print('BMO', cols, [x[:120] for x in L[e:e + 9]])
     return {'b': 'BMO', **cfg, 'note': 'moyennes de période', 'q': q}
 
 
-def cibc(cfg):
-    L, q = pdf(cfg['u']), {}
-    for i, x in enumerate(L):
-        if x.startswith('Exchange rate'):
-            m = re.findall(r'\b(Mar|Jun|Sep|Dec)\b', x)
-            y = re.findall(r'20\d\d', L[i - 1])[-len(m):]
-            cols = [f'{a[2:]}Q{("Mar", "Jun", "Sep", "Dec").index(b) + 1}' for a, b in zip(y, m)]
-            for z in L[i + 1:i + 14]:
-                k = re.match(r'(\w{3})-(\w{3})(.*)', z)
-                if k and k[1] + k[2] in PAIRES and len(nums(k[3])) == len(cols) + 1:
-                    q[k[1] + k[2]] = dict(zip(cols, nums(k[3])[1:]))
-            break
-    return {'b': 'CIBC', **cfg, 'q': q}
+def cibc():
+    """Liste publique des publications de CIBC Economics : dernière « Interest rate and FX forecast »."""
+    L = json.loads(doc('https://economics.cibccm.com/api/search?title=' + urllib.parse.quote('FX forecast')))
+    L = [x for y in L for x in (y if isinstance(y, list) else [y])]
+    x = max((x for x in L if 'Exchange Rate Forecast' in (x.get('ReportType') or '')), key=lambda x: x['PublishedDate'])
+    u, q, cols = f"https://economics.cibccm.com/cds?id={x['PublicationId']}&flag=E", {}, []
+    for z, prec in zip((T := pdf(u)), [''] + T):
+        m, y = re.findall(r'\b(Mar|Jun|Sep|Dec)\b', z), re.findall(r'\b20\d\d\b', prec) or re.findall(r'\b20\d\d\b', z)
+        if len(m) >= 4 and len(y) >= len(m):
+            cols = [f'{a[2:]}Q{("Mar", "Jun", "Sep", "Dec").index(b) + 1}' for a, b in zip(y[-len(m):], m)]
+        k = re.match(r'(\w{3}) ?[-/] ?(\w{3})\b(.*)', z)
+        if k and cols and k[1] + k[2] in PAIRES and k[1] + k[2] not in q and len(nums(k[3])) == len(cols) + 1:
+            q[k[1] + k[2]] = dict(zip(cols, nums(k[3])[1:]))
+    if not q:
+        print('CIBC texte', [z[:150] for z in T if re.search(r'USD|20\d\d|Mar', z)][:25])
+    return {'b': 'CIBC', 'u': u, 'at': x['PublishedDate'][:10], 'q': q}
 
 
 def banques(ancien):
@@ -239,7 +256,7 @@ def banques(ancien):
             D[b] = {'u': out[b]['u'], 'at': out[b]['at']}
     hist = ancien.get('hist') or {x['b']: [{'at': x['at'], 'q': x['q']}] for x in C['avant']}
     for b, f in {'Banque Nationale du Canada': nbc, 'TD': td, 'MUFG': mufg, 'JP Morgan': jpm, 'Danske Bank': lambda: danske(D['Danske Bank']), 'Westpac': lambda: westpac(D['Westpac']),
-                 'Scotiabank': lambda: scotia(D['Scotiabank']), 'BMO': lambda: bmo(D['BMO']), 'CIBC': lambda: cibc(D['CIBC'])}.items():
+                 'Scotiabank': scotia, 'BMO': bmo, 'CIBC': cibc}.items():
         try:
             x = f()
             x['q'] = {p: v for p, v in ((p, {k: n for k, n in v.items() if BORNES[p][0] < n < BORNES[p][1]}) for p, v in x['q'].items()) if v}

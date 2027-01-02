@@ -7,4 +7,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: which pdftotext || (sudo apt-get update -q && sudo apt-get install -yq poppler-utils) >/dev/null
       - run: python3 scripts/essai_listes.py
